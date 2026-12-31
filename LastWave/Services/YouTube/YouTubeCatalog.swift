@@ -222,20 +222,24 @@ struct YouTubeCatalog: MusicCatalog {
                 try Task.checkCancellation()
             }
         }
+        let bare = id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
         // Mixes are endless queues without a page of their own; only YouTube's edited RDCLAK lists have one.
-        if id.hasPrefix("RD"), !id.hasPrefix("RDCLAK") { return try await mix(id) }
-        let root = try await browse(id.hasPrefix("VL") ? id : "VL\(id)")
+        if bare.hasPrefix("RD"), !bare.hasPrefix("RDCLAK") { return try await mix(bare) }
+        let root = try await browse("VL\(bare)")
         let header = Self.header(root)
         guard let title = MusicParser.text(header["title"]) else { throw LastWaveError.notFound("This playlist is not available.") }
         let author = header["facepile", "avatarStackViewModel", "text", "content"].string ?? MusicParser.text(header["straplineTextOne"])
         let subtitle = [author, MusicParser.text(header["secondSubtitle"])].compactMap(\.self).joined(separator: " • ")
-        return PlaylistDetail(
-            summary: PlaylistSummary(
-                id: id, title: title, subtitle: subtitle.isEmpty ? nil : subtitle, artworkURL: MusicParser.artworkURL(header["thumbnail"])
-            ),
-            tracks: try await allTracks(in: Self.trackList(root)),
-            description: Self.description(header)
+        let summary = PlaylistSummary(
+            id: bare, title: title, subtitle: subtitle.isEmpty ? nil : subtitle, artworkURL: MusicParser.artworkURL(header["thumbnail"])
         )
+        let tracks = try await allTracks(in: Self.trackList(root))
+        // An edited mix can answer with a header and no songs; its queue still has them.
+        if tracks.isEmpty, bare.hasPrefix("RDCLAK") {
+            let queued = try await mix(bare)
+            return PlaylistDetail(summary: summary, tracks: queued.tracks, description: Self.description(header))
+        }
+        return PlaylistDetail(summary: summary, tracks: tracks, description: Self.description(header))
     }
 
     func radio(for track: Track) async throws -> [Track] {

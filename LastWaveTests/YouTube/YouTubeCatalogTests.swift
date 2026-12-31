@@ -135,6 +135,23 @@ struct YouTubeCatalogTests {
         #expect(playlist.tracks.count == 2)
     }
 
+    @Test func headerOnlyMixFallsThroughToItsQueue() async throws {
+        let playlist = try await FakeYouTube.catalog(["VLRDCLAK1": "playlist-header", "next": "radio"]).playlist(id: "RDCLAK1")
+        #expect(playlist.summary.id == "RDCLAK1")
+        #expect(!playlist.tracks.isEmpty)
+    }
+
+    @Test func vlPrefixedMixSkipsBrowse() async throws {
+        let playlist = try await FakeYouTube.catalog(["next": "radio"]).playlist(id: "VLRDxyz")
+        #expect(playlist.summary.id == "RDxyz")
+        #expect(!playlist.tracks.isEmpty)
+    }
+
+    @Test func headerOnlyPlaylistStaysEmpty() async throws {
+        let playlist = try await FakeYouTube.catalog(["VLPL1": "playlist-header"]).playlist(id: "PL1")
+        #expect(playlist.tracks.isEmpty)
+    }
+
     @Test func missingPlaylistThrows() async {
         await #expect(throws: LastWaveError.self) { try await FakeYouTube.catalog(["VLPL1": "suggestions"]).playlist(id: "PL1") }
     }
