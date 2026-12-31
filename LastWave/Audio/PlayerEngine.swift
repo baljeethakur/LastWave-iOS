@@ -72,6 +72,11 @@ final class PlayerEngine: PlayerControlling {
     @ObservationIgnored private var failures = 0
     /// Position at which the current song was last resolved past the caches.
     @ObservationIgnored private var retriedAt: TimeInterval = 0
+    /// Dry-source recoveries for the current entry, and tracks that dried as lossless.
+    @ObservationIgnored private var dryAttempts = 0
+    @ObservationIgnored private var dryEntryID: QueueEntry.ID?
+    @ObservationIgnored private var shortLossless: Set<Track.ID> = []
+    @ObservationIgnored private var dryTask: Task<Void, Never>?
 
     /// Target of a seek that has not landed; `player.currentTime()` is stale until it does.
     @ObservationIgnored private var pendingSeek: TimeInterval?
@@ -127,6 +132,8 @@ final class PlayerEngine: PlayerControlling {
         guard !tracks.isEmpty else { return }
         list.replace(with: tracks, startingAt: index)
         failures = 0
+        dryAttempts = 0
+        dryEntryID = nil
         startCurrent()
     }
 
@@ -326,6 +333,8 @@ final class PlayerEngine: PlayerControlling {
     }
 
     private func unload() {
+        dryTask?.cancel()
+        dryTask = nil
         loadTask?.cancel()
         preload?.task.cancel()
         preload = nil
@@ -342,10 +351,12 @@ final class PlayerEngine: PlayerControlling {
 
     private func prepare(_ entry: QueueEntry, fresh: Bool, fromBackup: Bool = false) async throws -> PreparedSong {
         let resolver = fromBackup ? backup ?? self.resolver : self.resolver
-        if !fresh, !entry.track.startsInVideoMode, let local = downloads.localStream(for: entry.track.id) {
+        if !fresh, !entry.track.startsInVideoMode, !shortLossless.contains(entry.track.id),
+           let local = downloads.localStream(for: entry.track.id) {
             return await PreparedSong(entry, stream: local, isFresh: false)
         }
-        let quality = network.currentPath.usesInterfaceType(.cellular) ? settings.cellularQuality : settings.wifiQuality
+        let wanted = network.currentPath.usesInterfaceType(.cellular) ? settings.cellularQuality : settings.wifiQuality
+        let quality = DrySource.quality(wanted, driedLossless: shortLossless.contains(entry.track.id))
         var isFresh = fresh
         var stream = try await resolver.stream(for: entry.track, quality: quality, fresh: fresh)
         if !fresh, let expiry = stream.expiresAt, expiry < .now {
@@ -614,7 +625,10 @@ final class PlayerEngine: PlayerControlling {
             take(upcoming)
             return sync()
         }
-        guard player.items().contains(song.item) else { return ended() }
+        guard player.items().contains(song.item) else {
+            if recoverDry(entry, song, signature: .earlyEnd) { return }
+            return ended()
+        }
 
         let length = Self.duration(of: song.stream, track: entry.track, item: song.item.duration.seconds)
         if length != duration { duration = length }
@@ -637,7 +651,66 @@ final class PlayerEngine: PlayerControlling {
         } else {
             state = .loading
         }
+        if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            scheduleDryCheck(entry, song)
+        }
         publish()
+    }
+
+    private enum DrySignature { case silent, waiting, earlyEnd }
+
+    private func dryFacts(_ entry: QueueEntry, _ song: PreparedSong) -> DrySource.Facts {
+        if dryEntryID != entry.id { dryEntryID = entry.id; dryAttempts = 0 }
+        let itemDuration = song.item.duration.seconds
+        let expected = max(entry.track.duration ?? 0, song.stream.duration ?? 0, itemDuration.isFinite ? itemDuration : 0)
+        let bufferedEnd = song.item.loadedTimeRanges.last.map { $0.timeRangeValue.start.seconds + $0.timeRangeValue.duration.seconds }
+        return DrySource.Facts(
+            wantsPlay: wantsPlay, isPodcast: entry.track.podcast != nil,
+            isSeeking: pendingSeek != nil || seeksWhenReady, isMixing: mix != nil,
+            sleepEndsTrack: sleepTimer == .endOfTrack,
+            position: max(position, currentTime ?? 0), expectedDuration: expected,
+            secondsSinceAudible: song.equalizer.secondsSinceAudible,
+            bufferedEnd: bufferedEnd?.isFinite == true ? bufferedEnd : nil,
+            attempts: dryAttempts
+        )
+    }
+
+    private func scheduleDryCheck(_ entry: QueueEntry, _ song: PreparedSong) {
+        guard dryTask == nil, DrySource.isWaitingDry(dryFacts(entry, song)) else { return }
+        let at = position
+        dryTask = Task {
+            try? await Task.sleep(for: .seconds(DrySource.silenceLimit))
+            dryTask = nil
+            guard !Task.isCancelled, list.current?.id == entry.id, self.song?.item === song.item,
+                  wantsPlay, abs(position - at) < 0.5 else { return }
+            _ = recoverDry(entry, song, signature: .waiting)
+        }
+    }
+
+    /// A preview under a full-length header: ask again, past caches, then the
+    /// backup, resuming a little before the dry point. True when recovery began.
+    @discardableResult
+    private func recoverDry(_ entry: QueueEntry, _ song: PreparedSong, signature: DrySignature) -> Bool {
+        let facts = dryFacts(entry, song)
+        let dry = switch signature {
+        case .silent: DrySource.isSilent(facts)
+        case .waiting: DrySource.isWaitingDry(facts)
+        case .earlyEnd: DrySource.endedEarly(facts)
+        }
+        guard dry else { return false }
+        if song.stream.quality.isLossless || song.stream.quality.isAtmos {
+            shortLossless.insert(entry.track.id)
+        }
+        dryAttempts += 1
+        dryTask?.cancel()
+        dryTask = nil
+        position = max(0, facts.position - 3)
+        if dryAttempts > 1, backup != nil, !usesBackup {
+            load(fresh: true, fromBackup: true)
+        } else {
+            load(fresh: true)
+        }
+        return true
     }
 
     private func ended() {
@@ -713,6 +786,7 @@ final class PlayerEngine: PlayerControlling {
             library: library, observer: observer
         )
         if abs(position - lastSavedPosition) >= 5 { savePosition() }
+        if let song, let entry = list.current { recoverDry(entry, song, signature: .silent) }
     }
 
     private func resetListening() {

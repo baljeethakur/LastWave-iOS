@@ -53,6 +53,11 @@ final class EqualizerControl: Sendable {
 
     /// The audio thread only ever tries this lock, so it never waits for the main actor.
     fileprivate let state = OSAllocatedUnfairLock(initialState: State())
+    /// When sound last passed the tap, for dry-source detection.
+    private let audible = OSAllocatedUnfairLock<Date?>(initialState: nil)
+
+    func markAudible() { audible.withLock { $0 = .now } }
+    var secondsSinceAudible: TimeInterval? { audible.withLock { $0.map { Date.now.timeIntervalSince($0) } } }
 
     func set(_ settings: EqualizerSettings, headphones: HeadphoneProfile? = nil, trackGain: Double) {
         let bands = EqualizerSettings.frequencies.enumerated().map { index, frequency in
@@ -131,6 +136,8 @@ struct EqualizerProcessor {
             refresh(from: settings)
             if isFirst { level = targetLevel }
         }
+        // Even flat, the tap is where silence is noticed.
+        if frames > 0, Self.hasSound(buffers, frames: frames) { control.markAudible() }
         // Flat settings leave the samples bit for bit as they were.
         guard isActive || level != 1, frames > 0 else { return }
 
@@ -184,6 +191,16 @@ struct EqualizerProcessor {
         for frame in 0..<count {
             samples[frame * stride] = Self.limit(samples[frame * stride] * (level + step * Float(frame + 1)))
         }
+    }
+
+    private static func hasSound(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int) -> Bool {
+        for buffer in buffers {
+            let stride = Int(buffer.mNumberChannels)
+            guard let samples = buffer.mData?.assumingMemoryBound(to: Float.self), stride > 0 else { continue }
+            let count = min(frames * stride, Int(buffer.mDataByteSize) / 4)
+            for index in 0..<count where samples[index] != 0 { return true }
+        }
+        return false
     }
 
     /// Untouched up to 0.9, then bends smoothly and never passes 1.
