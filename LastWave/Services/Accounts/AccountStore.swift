@@ -97,10 +97,21 @@ final class AccountStore: AccountManaging {
             same.userIndex = last.userIndex
             if let account = try? await YouTubeLibrary(session: same, tube: tube).account(), account.name == old.name { return (same, account) }
         }
+        let library = YouTubeLibrary(session: session, tube: tube)
         do {
-            return (session, try await YouTubeLibrary(session: session, tube: tube).account())
+            return (session, try await library.account())
         } catch let error where Self.isAuthExpired(error) {
             throw LastWaveError.invalidInput("YouTube Music doesn't accept this login. Sign in again and use the new cookies.")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Only a session YouTube rejects is refused; a slow or unreadable profile is not.
+            if let channels = try? await library.channels(),
+               let channel = channels.first(where: \.isActive) ?? channels.first {
+                return (session, MusicAccount(service: .youTube, name: channel.name, artworkURL: channel.artworkURL))
+            }
+            try Task.checkCancellation()
+            return (session, MusicAccount(service: .youTube, name: "Google account"))
         }
     }
 

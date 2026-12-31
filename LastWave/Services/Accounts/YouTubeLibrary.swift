@@ -16,7 +16,7 @@ struct YouTubeLibrary: Sendable {
         let root: JSONNode
         do {
             root = try await post("account/account_menu", [:])
-        } catch LastWaveError.http(status: 401) {
+        } catch LastWaveError.http(status: 401), LastWaveError.http(status: 403) {
             throw LastWaveError.authExpired("YouTube Music session expired. Please sign in again.")
         }
         // Only a session YouTube rejects is refused; a missing profile name is fetched later.
