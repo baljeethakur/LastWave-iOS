@@ -55,9 +55,9 @@ struct StatsView: View {
         }
         .defaultScrollAnchor(navigator.showsStatsEnd ? .bottom : nil)
         .tabScreen()
-        .refreshable { await model.load(key, from: services.listens, refresh: true) }
+        .refreshable { await model.load(key, from: services.listens, refresh: true, known: SongFinder.knownTracks(in: services.library)) }
         .task(id: Trigger(key: key, revision: services.listens.localRevision, accounts: accounts, day: day, attempt: attempt)) {
-            await model.load(key, from: services.listens)
+            await model.load(key, from: services.listens, known: SongFinder.knownTracks(in: services.library))
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active { day = Calendar.current.startOfDay(for: .now) }

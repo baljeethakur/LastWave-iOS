@@ -22,12 +22,25 @@ final class StatsModel {
     private(set) var failures: [Key: String] = [:]
 
     func load(
-        _ key: Key, from listens: any ListenHistoryProviding, refresh: Bool = false, now: Date = .now, calendar: Calendar = .current
+        _ key: Key, from listens: any ListenHistoryProviding, refresh: Bool = false, now: Date = .now,
+        calendar: Calendar = .current, known: [String: Track] = [:]
     ) async {
         failures[key] = nil
         let since = key.range.historyStart(now: now, calendar: calendar)
         do {
-            let history = try await listens.history(from: key.source, since: since, refresh: refresh)
+            var history = try await listens.history(from: key.source, since: since, refresh: refresh)
+            // A play a service only names becomes playable when the library knows it.
+            if !known.isEmpty {
+                history.listens = history.listens.map { listen in
+                    guard listen.trackID == nil,
+                          let track = known[SongFinder.key(title: listen.title, artist: listen.artist)]
+                    else { return listen }
+                    var filled = listen
+                    filled.trackID = track.id
+                    filled.artworkURL = filled.artworkURL ?? track.artworkURL
+                    return filled
+                }
+            }
             let results = await Task.detached(priority: .userInitiated) {
                 let dataStart = history.isComplete ? since : history.listens.last?.startedAt ?? since
                 // The other ranges these plays cover come along, so switching to them needs no wait.

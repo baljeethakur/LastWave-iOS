@@ -170,4 +170,31 @@ struct YouTubeCatalogTests {
         #expect(hl == language)
         #expect(gl == region)
     }
+
+    @Test func topResultsMergeOfficialVideoOnlyReleases() {
+        func row(_ id: String, _ title: String, _ type: String) -> String {
+            """
+            {"musicResponsiveListItemRenderer":{"flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"\(title)","navigationEndpoint":{"watchEndpoint":{"videoId":"\(id)","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"\(type)"}}}}}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Video"},{"text":" • "},{"text":"Artist"}]}}}
+            ]}}
+            """
+        }
+        let root = """
+        {"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCardShelfRenderer":{
+            "title":{"runs":[{"text":"Video Only","navigationEndpoint":{"watchEndpoint":{"videoId":"top12345678","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}}}}}]},
+            "subtitle":{"runs":[{"text":"Video"},{"text":" • "},{"text":"Artist"}]},
+            "contents":[\(row("card1234567", "Card Song", "MUSIC_VIDEO_TYPE_ATV")),\(row("ugc12345678", "Fan Upload", "MUSIC_VIDEO_TYPE_UGC"))]
+          }},
+          {"musicShelfRenderer":{"contents":[\(row("song1234567", "First Song", "MUSIC_VIDEO_TYPE_ATV"))]}}
+        ]}}}}]}}}
+        """
+        let songs = [
+            Track(id: "song1234567", title: "First Song", artists: [ArtistRef(name: "Artist")]),
+            Track(id: "song7654321", title: "Second Song", artists: [ArtistRef(name: "Artist")]),
+        ]
+        let merged = MusicParser.mergeTopResults(songs: songs, root: JSONNode(Data(root.utf8)))
+        #expect(merged.map(\.id) == ["top12345678", "song1234567", "card1234567", "song7654321"])
+    }
 }
