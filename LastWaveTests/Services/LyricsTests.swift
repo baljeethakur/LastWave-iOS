@@ -13,9 +13,22 @@ struct LRCParserTests {
     }
 
     @Test func repeatedLinesAndOffsets() {
+        // A positive offset shows the lines sooner, a negative one later.
         let lines = LRCParser.lines(from: "[offset:500]\n[00:10.00][00:30.00]Chorus\n[00:20.00]Verse")
         #expect(lines.map(\.text) == ["Chorus", "Verse", "Chorus"])
-        #expect(lines.map(\.start) == [10.5, 20.5, 30.5])
+        #expect(lines.map(\.start) == [9.5, 19.5, 29.5])
+        let later = LRCParser.lines(from: "[offset:-500]\n[00:00.20]Intro\n[00:10.00]Hello")
+        #expect(abs(later[0].start - 0.7) < 0.0001 && later[1].start == 10.5)
+        let sooner = LRCParser.lines(from: "[offset:+500]\n[00:00.20]Intro\n[00:10.00]Hello")
+        #expect(sooner.map(\.start) == [0, 9.5])
+    }
+
+    @Test func anOffsetMovesTheWordsWithTheirLine() {
+        let lines = LRCParser.lines(from: "[offset:500]\n[00:10.00]<00:10.00>Hello <00:11.00>world\n[00:12.00]Next")
+        #expect(lines[0].start == 9.5)
+        #expect(lines[0].end == 11.5)
+        #expect(lines[0].words.map(\.start) == [9.5, 10.5])
+        #expect(lines[0].words.map(\.end) == [10.5, 11.5])
     }
 
     @Test func wordTimesAndJoins() {

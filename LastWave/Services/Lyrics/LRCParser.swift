@@ -12,7 +12,8 @@ enum LRCParser {
             }
             // A repeated line carries several stamps.
             let body = lineStamp.replacing(in: row, with: "")
-            for match in lineStamp.matches(in: row) { rows.append((max(0, seconds(match) + offset), body)) }
+            // A positive offset shows the lyrics sooner.
+            for match in lineStamp.matches(in: row) { rows.append((max(0, seconds(match) - offset), body)) }
         }
         let sorted = rows.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
 
@@ -26,7 +27,7 @@ enum LRCParser {
                 sorted[other].start > row.start && (isBacking[index] || !isBacking[other])
             }
             let nextStart = next.map { sorted[$0].start }
-            let words = self.words(in: row.body, lineStart: row.start, lineEnd: nextStart, isBacking: isBacking[index])
+            let words = self.words(in: row.body, lineStart: row.start, lineEnd: nextStart, offset: offset, isBacking: isBacking[index])
             lines.append(LyricLine(
                 id: lines.count,
                 text: text,
@@ -44,13 +45,15 @@ enum LRCParser {
         credits.contains { $0.isFound(in: text.trimmingCharacters(in: .whitespaces)) }
     }
 
-    private static func words(in body: String, lineStart: TimeInterval, lineEnd: TimeInterval?, isBacking: Bool) -> [LyricWord] {
+    private static func words(
+        in body: String, lineStart: TimeInterval, lineEnd: TimeInterval?, offset: TimeInterval, isBacking: Bool
+    ) -> [LyricWord] {
         let marks = wordStamp.matches(in: body)
         guard let first = marks.first else { return [] }
-        var pieces = [(start: min(lineStart, seconds(first)), text: String(body[..<first.range.lowerBound]))]
+        var pieces = [(start: min(lineStart, max(0, seconds(first) - offset)), text: String(body[..<first.range.lowerBound]))]
         for (index, mark) in marks.enumerated() {
             let end = index + 1 < marks.count ? marks[index + 1].range.lowerBound : body.endIndex
-            pieces.append((seconds(mark), String(body[mark.range.upperBound..<end])))
+            pieces.append((max(0, seconds(mark) - offset), String(body[mark.range.upperBound..<end])))
         }
 
         var words: [LyricWord] = []
