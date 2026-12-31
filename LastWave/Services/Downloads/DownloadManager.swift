@@ -198,7 +198,7 @@ final class DownloadManager: DownloadManaging {
 
     private static func isWorthRetrying(_ error: any Error) -> Bool {
         switch error as? LastWaveError {
-        case .unplayable, .notFound, .invalidInput: false
+        case .unplayable, .notFound, .invalidInput, .authExpired: false
         case .http, .badResponse, nil: true
         }
     }
