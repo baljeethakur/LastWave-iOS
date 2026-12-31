@@ -18,6 +18,8 @@ final class FakeAccount: Sendable {
         var brokenLikes = 0
         /// Songs YouTube doesn't take.
         var refused: Set<String> = []
+        /// Playlist edits that answer 409 before one goes through.
+        var editConflicts = 0
         var history: [(title: String, songs: [String])] = []
         /// Addresses opened to report a play, and how YouTube answers the next ones.
         var plays: [URL] = []
@@ -70,6 +72,7 @@ final class FakeAccount: Sendable {
                 return done(#"{"playlistId":"\#(id)"}"#)
             case "browse/edit_playlist":
                 state.writes += 1
+                if state.editConflicts > 0 { state.editConflicts -= 1; return (409, Data()) }
                 let id = body["playlistId"].string ?? ""
                 let actions = body["actions"].array
                 if actions.contains(where: { state.refused.contains($0["addedVideoId"].string ?? "") }) { return (400, Data()) }

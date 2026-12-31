@@ -88,6 +88,11 @@ struct YouTubeLibrary: Sendable {
     }
 
     func add(_ ids: [Track.ID], to playlist: String) async throws {
+        // Liked Music can't be edited like a playlist: a song gets in by being liked.
+        if playlist == Self.likedID || playlist == "VL\(Self.likedID)" {
+            for id in ids { try await setLiked(id, true) }
+            return
+        }
         try await edit(playlist, ids.map {
             ["action": "ACTION_ADD_VIDEO", "addedVideoId": $0, "dedupeOption": "DEDUPE_OPTION_SKIP"]
         })
@@ -102,7 +107,7 @@ struct YouTubeLibrary: Sendable {
     private func edit(_ playlist: String, _ actions: [[String: String]]) async throws {
         for start in stride(from: 0, to: actions.count, by: 50) {
             let part = Array(actions[start..<min(start + 50, actions.count)])
-            let answer = try await post("browse/edit_playlist", ["playlistId": playlist, "actions": part], attempts: 1)
+            let answer = try await post("browse/edit_playlist", ["playlistId": playlist, "actions": part], attempts: 3)
             if let status = answer["status"].string, !status.contains("SUCCEEDED") {
                 throw LastWaveError.badResponse("YouTube Music didn't accept the change.")
             }

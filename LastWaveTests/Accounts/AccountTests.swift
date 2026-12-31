@@ -66,6 +66,23 @@ struct YouTubeSessionTests {
     }
 }
 
+struct YouTubeLibraryTests {
+    @Test func aPlaylistEditThatOverlapsAnotherIsSentAgain() async throws {
+        let session = try #require(YouTubeSession(cookies: CookieText.parse(googleCookies)))
+        var state = FakeAccount.State()
+        state.playlists = ["PL1": .init(title: "Mine", songs: [])]
+        state.editConflicts = 2
+        let fake = FakeAccount(state)
+        let library = YouTubeLibrary(session: session, tube: fake.tube)
+        try await library.add(["a"], to: "PL1")
+        #expect(fake.state.withLock { $0.playlists["PL1"]?.songs } == ["a"])
+        // Adding to Liked Music likes the song instead of editing a playlist.
+        try await library.add(["b"], to: YouTubeLibrary.likedID)
+        #expect(fake.state.withLock { $0.liked } == ["b"])
+        #expect(fake.state.withLock { $0.playlists["PL1"]?.songs } == ["a"])
+    }
+}
+
 private let bearer = String(repeating: "t", count: 120)
 private let playerScript = #"""
     x={secret:'old',version:3},y={secret:"k7'x\"Q9z,Lm",version:12};

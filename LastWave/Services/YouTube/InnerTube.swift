@@ -150,7 +150,8 @@ actor InnerTube {
     }
 
     private static func isTransient(_ error: any Error) -> Bool {
-        if case LastWaveError.http(let status) = error { return [403, 408, 429].contains(status) || status >= 500 }
+        // 409: a playlist edit overlapped another one, the background sync usually.
+        if case LastWaveError.http(let status) = error { return [403, 408, 409, 429].contains(status) || status >= 500 }
         return error is URLError
     }
 
