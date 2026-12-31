@@ -104,7 +104,13 @@ actor LyricsRepository: LyricsProviding {
     }
 
     private func load(_ track: Track) -> Saved? {
-        (try? Data(contentsOf: file(for: track))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        guard var saved = (try? Data(contentsOf: file(for: track)))
+            .flatMap({ try? JSONDecoder().decode(Saved.self, from: $0) }) else { return nil }
+        // Lyrics saved before the all-zero guard, chosen ones included, are plain all the same.
+        if let lyrics = saved.lyrics, lyrics.sync != .none, !Lyrics.hasSyncTimestamps(lyrics.lines) {
+            saved.lyrics?.sync = .none
+        }
+        return saved
     }
 
     private func save(_ lyrics: Lyrics?, for track: Track, keepingFor seconds: TimeInterval) {

@@ -262,7 +262,7 @@ private struct LyricRow: View {
 
     private func content(isDuet: Bool) -> some View {
         VStack(alignment: isDuet ? .trailing : .leading, spacing: 4) {
-            LyricText(line: line, isLit: isLit)
+            LyricText(line: line, isTimed: isTimed, isLit: isLit)
                 .waveFont(line.role == .background ? .section : isTimed ? .display : .title)
             if let romanized, !romanized.isEmpty {
                 Text(romanized)
@@ -287,6 +287,7 @@ private struct LyricRow: View {
 /// Only a lit line runs its timeline; every other line is still.
 private struct LyricText: View {
     let line: LyricLine
+    let isTimed: Bool
     let isLit: Bool
 
     @Environment(AppServices.self) private var services
@@ -294,8 +295,9 @@ private struct LyricText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var lift: CGFloat = 4
 
-    init(line: LyricLine, isLit: Bool) {
+    init(line: LyricLine, isTimed: Bool, isLit: Bool) {
         self.line = line
+        self.isTimed = isTimed
         self.isLit = isLit
         words = LyricsTiming.sweep(of: line)
         movesLetters = LyricsTiming.lettersStandAlone(in: line.text)
@@ -305,8 +307,8 @@ private struct LyricText: View {
     private let movesLetters: Bool
 
     var body: some View {
-        // Unsynced lyrics have no times at all.
-        let sweeps = isLit && line.end > line.start
+        // Unsynced lyrics have no times to sweep with, whatever their rows claim.
+        let sweeps = isTimed && isLit && line.end > line.start
         TimelineView(.animation(paused: !(sweeps && services.player.isPlaying))) { context in
             let time = sweeps ? services.player.livePosition(at: context.date) : 0
             let fills = sweeps ? words.map { LyricsTiming.fill(from: $0.start, to: $0.end, at: time) } : []
