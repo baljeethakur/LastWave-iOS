@@ -23,6 +23,8 @@ actor SpotifyClient {
     private static let appVersion = "1.2.62.476.g2ad6e7f3"
 
     private let cookie: String
+    /// A guest token from a public embed page: no login behind it to renew.
+    private let isGuest: Bool
     private let fetch: ServiceFetch
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var player: (value: Player, readAt: Date)?
@@ -36,6 +38,19 @@ actor SpotifyClient {
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         self.cookie = cookie
+        isGuest = false
+        self.fetch = fetch
+        self.sleep = sleep
+    }
+
+    init(
+        guestToken: String,
+        fetch: @escaping ServiceFetch = ServiceHTTP.live(idleTimeout: 20, totalTimeout: 60),
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
+        cookie = ""
+        isGuest = true
+        access = Token(value: guestToken, expires: .distantFuture)
         self.fetch = fetch
         self.sleep = sleep
     }
@@ -69,14 +84,29 @@ actor SpotifyClient {
     }
 
     func likedSongs() async throws -> ImportedList {
-        try await songs(title: "Spotify Liked Songs", pageSize: 50) { offset, limit in
+        // Never nil: only a first page that may fail gives nil.
+        guard let list = try await songs(title: "Spotify Liked Songs", pageSize: 50, page: { offset, limit in
             let page = try await self.query("fetchLibraryTracks", #"{"offset":\#(offset),"limit":\#(limit)}"#)["data", "me", "library", "tracks"]
             return (nil, page)
-        }
+        }) else { throw LastWaveError.badResponse("Spotify sent an unreadable answer.") }
+        return list
     }
 
     func playlist(id: String) async throws -> ImportedList {
-        try await songs(title: "Spotify Playlist", pageSize: 100) { offset, limit in
+        guard let list = try await playlist(id: id, firstPageMayFail: false) else {
+            throw LastWaveError.badResponse("Spotify sent an unreadable answer.")
+        }
+        return list
+    }
+
+    /// Nil when the first page can't be read, so the caller can fall back to what it already has.
+    /// A later page that stays unreadable throws: a list must never be quietly cut short.
+    func guestPlaylist(id: String) async throws -> ImportedList? {
+        try await playlist(id: id, firstPageMayFail: true)
+    }
+
+    private func playlist(id: String, firstPageMayFail: Bool) async throws -> ImportedList? {
+        try await songs(title: "Spotify Playlist", pageSize: 100, firstPageMayFail: firstPageMayFail) { offset, limit in
             let playlist = try await self.query("fetchPlaylist", """
                 {"uri":"spotify:playlist:\(id)","offset":\(offset),"limit":\(limit),\
                 "enableWatchFeedEntrypoint":false,"includeEpisodeContentRatingsV2":false}
@@ -87,20 +117,42 @@ actor SpotifyClient {
     }
 
     private func songs(
-        title: String, pageSize: Int, page: (_ offset: Int, _ limit: Int) async throws -> (title: String?, content: JSONNode)
-    ) async throws -> ImportedList {
+        title: String, pageSize: Int, firstPageMayFail: Bool = false,
+        page: (_ offset: Int, _ limit: Int) async throws -> (title: String?, content: JSONNode)
+    ) async throws -> ImportedList? {
         var list = ImportedList(title: title, rows: [])
         var offset = 0
         while true {
-            let (name, content) = try await page(offset, pageSize)
+            var attempt = 0
+            let (name, total, items): (String?, Int, [JSONNode])
+            while true {
+                attempt += 1
+                do {
+                    let (pageName, pageContent) = try await page(offset, pageSize)
+                    // An answer without the count is no answer; taking it for the end would lose songs in silence.
+                    guard let pageTotal = pageContent["totalCount"].int else {
+                        throw LastWaveError.badResponse("Spotify sent an unreadable answer.")
+                    }
+                    let pageItems = pageContent["items"].array
+                    if pageItems.isEmpty, offset < pageTotal {
+                        throw LastWaveError.badResponse("Spotify stopped after \(offset) of \(pageTotal) songs. Try again in a moment.")
+                    }
+                    (name, total, items) = (pageName, pageTotal, pageItems)
+                    break
+                } catch {
+                    try Task.checkCancellation()
+                    if offset == 0 {
+                        if firstPageMayFail { return nil }
+                        throw error
+                    }
+                    guard attempt < 3 else { throw error }
+                    try await sleep(TimeInterval(attempt))
+                }
+            }
             if let name { list.title = name }
-            // An answer without the count is no answer; taking it for the end would lose songs in silence.
-            guard let total = content["totalCount"].int else { throw LastWaveError.badResponse("Spotify sent an unreadable answer.") }
-            let items = content["items"].array
             list.rows += items.compactMap(Self.row)
             offset += items.count
             if offset >= total { return list }
-            if items.isEmpty { throw LastWaveError.badResponse("Spotify stopped after \(offset) of \(total) songs. Try again in a moment.") }
         }
     }
 
@@ -178,7 +230,10 @@ actor SpotifyClient {
     /// `variables` is JSON.
     func query(_ name: String, _ variables: String, isPosted: Bool = false) async throws -> JSONNode {
         // Codes from an older player often keep working for a while, so they are a second chance.
-        let codes = [try? await currentPlayer().queries[name], Self.knownQueries[name]].compactMap(\.self)
+        // A guest has no login to read the player with, so the known code is the only chance.
+        let codes = isGuest
+            ? [Self.knownQueries[name]].compactMap(\.self)
+            : [try? await currentPlayer().queries[name], Self.knownQueries[name]].compactMap(\.self)
         var refusal = LastWaveError.badResponse("Spotify changed something LastWave relies on.")
         for code in MusicParser.uniqueValues(codes) {
             guard let request = Self.request(name, variables, code: code, isPosted: isPosted) else { break }
@@ -223,7 +278,7 @@ actor SpotifyClient {
             let (data, response) = try await fetch(request)
             switch response.statusCode {
             case 200..<300: return data
-            case 401 where failures == 0: access = nil
+            case 401 where failures == 0 && !isGuest: access = nil
             case 429, 500...:
                 guard failures < 3 else { throw LastWaveError.http(status: response.statusCode) }
                 let asked = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 0

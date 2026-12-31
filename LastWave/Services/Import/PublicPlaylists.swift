@@ -11,7 +11,20 @@ struct PublicPlaylists: Sendable {
 
     func spotify(id: String) async throws -> ImportedList {
         guard let url = URL(string: "https://open.spotify.com/embed/playlist/\(id)") else { throw URLError(.badURL) }
-        return try Self.spotify(page: await page(url).data)
+        let data = try await page(url).data
+        // The page itself lists about 100 tracks; the guest token inside it reads them all.
+        // Only a first page that can't be read falls back to the page; a list is never cut short.
+        if let token = Self.guestToken(in: data),
+           let list = try await SpotifyClient(guestToken: token, fetch: fetch).guestPlaylist(id: id), !list.rows.isEmpty {
+            return list
+        }
+        return try Self.spotify(page: data)
+    }
+
+    static func guestToken(in page: Data) -> String? {
+        let html = String(decoding: page, as: UTF8.self)
+            .replacing("&quot;", with: "\"").replacing("\\\"", with: "\"")
+        return html.firstMatch(of: /"accessToken"\s*:\s*"([^"]+)"/).map { String($0.output.1) }
     }
 
     func appleMusic(_ url: URL) async throws -> ImportedList { try Self.appleMusic(page: await page(url).data) }

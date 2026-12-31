@@ -85,6 +85,37 @@ struct PublicPlaylistTests {
         #expect(list == ImportedList(title: "Today’s Hits", rows: [ImportedRow(title: "Song", artist: "One", duration: 200)]))
     }
 
+    @Test func aGuestReadsTheWholeSpotifyPlaylist() async throws {
+        let total = 230
+        let badAnswers = Mutex(1)
+        let server = ServiceStub { request in
+            let url = try #require(request.url)
+            if url.path.contains("/embed/playlist/") {
+                return .init(body: #"""
+                    <script id="__NEXT_DATA__">{"session":{"accessToken":"guest"},"props":{"pageProps":{"state":{"data":{"entity":
+                    {"name":"Hits","trackList":[{"uri":"spotify:track:1","title":"Only","subtitle":"One","duration":1000}]}}}}}}</script>
+                    """#)
+            }
+            guard url.host() == "api-partner.spotify.com" else { return .init(body: "{}") }
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer guest")
+            let variables = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "variables" }?.value ?? ""
+            let offset = JSONNode(Data(variables.utf8))["offset"].int ?? 0
+            if offset == 100, badAnswers.withLock({ bad in defer { bad -= 1 }; return bad > 0 }) {
+                return .init(body: #"{"errors":[{"message":"try later"}],"data":{"playlistV2":null}}"#)
+            }
+            let rows = (offset..<min(offset + 100, total)).map {
+                #"{"itemV2":{"data":{"name":"Song \#($0)","trackDuration":{"totalMilliseconds":200500},"artists":{"items":[{"profile":{"name":"A"}}]},"albumOfTrack":{"name":"Album"}}}}"#
+            }
+            return .init(body: #"{"data":{"playlistV2":{"name":"Big","content":{"totalCount":\#(total),"items":[\#(rows.joined(separator: ","))]}}}}"#)
+        }
+        let list = try await PublicPlaylists(fetch: server.fetch).spotify(id: "abc")
+        #expect(list.title == "Big")
+        #expect(list.rows.count == total)
+        #expect(list.rows.last?.title == "Song 229")
+        #expect(!list.isCutShort)
+    }
+
     @Test func privatePlaylistsSaySo() {
         #expect(throws: LastWaveError.self) { try PublicPlaylists.spotify(page: Data("<html></html>".utf8)) }
     }
