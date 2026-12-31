@@ -186,6 +186,13 @@ final class DownloadManager: DownloadManaging {
                 guard MediaTransfer.fileExtension(of: partial) != nil else {
                     throw LastWaveError.badResponse("The server sent a file that can't be played.")
                 }
+                // A Dolby download answered with AAC chases the lossless tiers once
+                // before settling; the AAC file is kept if the chase finds nothing better.
+                if settings.downloadQuality == .atmos, stream.quality.isAtmos || stream.quality.isLossless,
+                   MP4AudioProbe.probe(partial)?.codec == .aac,
+                   let better = try? await chaseLossless(track, insteadOf: partial) {
+                    return better
+                }
                 return stream
             } catch {
                 try Task.checkCancellation()
@@ -194,6 +201,20 @@ final class DownloadManager: DownloadManaging {
                 attempt += 1
             }
         }
+    }
+
+    private func chaseLossless(_ track: Track, insteadOf partial: URL) async throws -> AudioStream? {
+        let stream = try await resolver.stream(for: track, quality: .hiRes, fresh: true)
+        guard stream.quality.isLossless || stream.quality.isAtmos else { return nil }
+        let other = partialFolder.appending(path: "\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: other) }
+        try await copy(stream.source, of: track.id, to: other)
+        guard MediaTransfer.fileExtension(of: other) != nil,
+              MP4AudioProbe.probe(other)?.codec != .aac else { return nil }
+        try? FileManager.default.removeItem(at: partial)
+        try FileManager.default.moveItem(at: other, to: partial)
+        update(track.id) { $0.quality = stream.quality }
+        return stream
     }
 
     private static func isWorthRetrying(_ error: any Error) -> Bool {
@@ -241,14 +262,19 @@ final class DownloadManager: DownloadManaging {
         guard let kind = MediaTransfer.fileExtension(of: file) else {
             throw LastWaveError.badResponse("The server sent a file that can't be played.")
         }
+        // Labelled by the audio inside, not by what was promised.
+        let quality = MP4AudioProbe.probe(file).map { stream.quality.corrected(by: $0) } ?? stream.quality
         let bytes = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         // Song ids differ by case alone, which some file systems ignore.
         let name = "\(UUID().uuidString).\(kind)"
         try FileManager.default.moveItem(at: file, to: songURL(name))
         finished[track.id] = Finished(
-            fileName: name, bytes: bytes, quality: stream.quality, provider: stream.provider, duration: stream.duration
+            fileName: name, bytes: bytes, quality: quality, provider: stream.provider, duration: stream.duration
         )
-        update(track.id) { $0.state = .done(bytes: bytes) }
+        update(track.id) {
+            $0.state = .done(bytes: bytes)
+            $0.quality = quality
+        }
     }
 
     private func update(_ id: Track.ID, _ change: (inout DownloadItem) -> Void) {
@@ -276,6 +302,8 @@ final class DownloadManager: DownloadManaging {
     }
 
     private func restore() {
+        var healedAny = false
+        defer { if healedAny { save() } }
         guard let data = try? Data(contentsOf: indexURL),
               let entries = try? JSONDecoder().decode([Entry].self, from: data)
         else { return }
@@ -284,10 +312,13 @@ final class DownloadManager: DownloadManaging {
                 guard let quality = entry.quality, let bytes = entry.bytes,
                       FileManager.default.fileExists(atPath: songURL(name).path)
                 else { continue }
+                // Downloads saved before files were labelled by their contents heal here.
+                let healed = MP4AudioProbe.probe(songURL(name)).map { quality.corrected(by: $0) } ?? quality
+                if healed != quality { healedAny = true }
                 finished[entry.track.id] = Finished(
-                    fileName: name, bytes: bytes, quality: quality, provider: entry.provider ?? "", duration: entry.duration
+                    fileName: name, bytes: bytes, quality: healed, provider: entry.provider ?? "", duration: entry.duration
                 )
-                items.append(DownloadItem(track: entry.track, state: .done(bytes: bytes), quality: quality))
+                items.append(DownloadItem(track: entry.track, state: .done(bytes: bytes), quality: healed))
             } else {
                 items.append(DownloadItem(track: entry.track, state: entry.failure.map { .failed($0) } ?? .queued))
             }
