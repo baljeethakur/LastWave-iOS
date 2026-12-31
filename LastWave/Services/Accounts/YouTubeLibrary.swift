@@ -125,7 +125,7 @@ struct YouTubeLibrary: Sendable {
         for start in stride(from: 0, to: actions.count, by: 50) {
             let part = Array(actions[start..<min(start + 50, actions.count)])
             let answer = try await post("browse/edit_playlist", ["playlistId": playlist, "actions": part], attempts: 3)
-            if let status = answer["status"].string, !status.contains("SUCCEEDED") {
+            if let status = answer["status"].string, !status.isEmpty, !status.contains("SUCCEEDED"), !answer["actions"].exists {
                 throw LastWaveError.badResponse("YouTube Music didn't accept the change.")
             }
         }
