@@ -387,3 +387,38 @@ struct PlayProgressTests {
         #expect(abs(progress.heard - 0.6) < 0.001)
     }
 }
+
+@MainActor
+struct PlaybackStoreTests {
+    @Test func aPositionPastTheEndRestartsTheSong() throws {
+        let folder = Fixture.temporaryFolder()
+        let store = PlaybackStore(folder: folder)
+        var queue = PlayQueue()
+        queue.replace(with: tracks("a", "b"), startingAt: 0)
+        store.save(queue)
+        store.save(position: 3, of: queue.current?.id)
+        // The queue write is debounced; give it a moment, then reload.
+        let loaded = try awaitLoaded(store)
+        #expect(loaded?.position == 0)
+        #expect(loaded?.queue.current?.track.id == "a")
+    }
+
+    @Test func aPositionInsideTheSongIsKept() throws {
+        let folder = Fixture.temporaryFolder()
+        let store = PlaybackStore(folder: folder)
+        var queue = PlayQueue()
+        queue.replace(with: tracks("a"), startingAt: 0)
+        store.save(queue)
+        store.save(position: 1.5, of: queue.current?.id)
+        let loaded = try awaitLoaded(store)
+        #expect(loaded?.position == 1.5)
+    }
+
+    private func awaitLoaded(_ store: PlaybackStore) throws -> (queue: PlayQueue, position: TimeInterval)? {
+        for _ in 0..<50 {
+            if let loaded = store.load() { return loaded }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return store.load()
+    }
+}

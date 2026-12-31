@@ -21,7 +21,12 @@ final class PlaybackStore {
     func load() -> (queue: PlayQueue, position: TimeInterval)? {
         guard let queue = (try? Data(contentsOf: queueFile)).flatMap({ try? JSONDecoder().decode(PlayQueue.self, from: $0) }) else { return nil }
         let saved = (try? Data(contentsOf: positionFile)).flatMap { try? JSONDecoder().decode(Position.self, from: $0) }
-        return (queue, saved?.entry == queue.current?.id ? max(0, saved?.seconds ?? 0) : 0)
+        guard saved?.entry == queue.current?.id else { return (queue, 0) }
+        let seconds = max(0, saved?.seconds ?? 0)
+        // A position saved at or past the end (killed in the end-of-track race) restarts
+        // the same song instead of seeking past it and advancing to the next.
+        if let length = queue.current?.track.duration, length > 0, seconds >= length { return (queue, 0) }
+        return (queue, seconds)
     }
 
     /// Waits a moment, so a burst of edits is written once.
