@@ -324,8 +324,34 @@ struct YouTubeCatalog: MusicCatalog {
 
     /// Everything a sync has to know. Throws rather than leave songs out, which would look like they were removed.
     func editablePlaylist(id: String) async throws -> EditablePlaylist {
-        let root = try await signedInPage(id.hasPrefix("VL") ? id : "VL\(id)")
-        guard let title = MusicParser.text(Self.header(root)["title"]) else { throw LastWaveError.notFound("This playlist is not available.") }
+        let bare = id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+        guard bare == YouTubeLibrary.likedID else { return try await editablePage("VL\(bare)") }
+        // Liked Music is browsed as VLLM; LM is the playlist ID /next takes, not a browse ID.
+        var failure: (any Error)?
+        for candidate in ["VLLM", "FEmusic_liked_videos"] {
+            do {
+                return try await editablePage(candidate, title: "Liked Music")
+            } catch {
+                try Task.checkCancellation()
+                // An expired login is the answer that matters, whichever candidate said it.
+                if failure == nil || Self.isAuthExpired(error) { failure = error }
+            }
+        }
+        do {
+            return try await likedQueue()
+        } catch {
+            try Task.checkCancellation()
+            if Self.isAuthExpired(error) { throw error }
+            throw failure ?? error
+        }
+    }
+
+    private func editablePage(_ browseID: String, title fallbackTitle: String? = nil) async throws -> EditablePlaylist {
+        let root = try await signedInPage(browseID)
+        // A fallback name only stands in when the page is recognisably a playlist page.
+        guard let title = MusicParser.text(Self.header(root)["title"]) ?? (Self.trackList(root).exists ? fallbackTitle : nil) else {
+            throw LastWaveError.notFound("This playlist is not available.")
+        }
         let rows = try await allRows(in: Self.trackList(root), mustBeComplete: true).map { $0["musicResponsiveListItemRenderer"] }.filter(\.exists)
         let entries = rows.compactMap { row -> EditablePlaylist.Entry? in
             guard let id = row["playlistItemData", "videoId"].string, let track = MusicParser.song(row) else { return nil }
@@ -339,6 +365,26 @@ struct YouTubeCatalog: MusicCatalog {
         )
     }
 
+    /// Liked Music through /next, when browsing it fails. The queue may be cut short, so it never
+    /// counts as the whole list for a sync.
+    private func likedQueue() async throws -> EditablePlaylist {
+        let root = try await post("next", ["playlistId": YouTubeLibrary.likedID, "params": "wAEB", "isAudioOnly": true])
+        if root.isLoggedOut { throw LastWaveError.authExpired("YouTube Music session expired. Please sign in again.") }
+        let panel = root["contents"].all("playlistPanelRenderer").first
+        let tracks = MusicParser.unique(panel?["contents"].array.compactMap(MusicParser.queueTrack) ?? [])
+        guard !tracks.isEmpty else { throw LastWaveError.notFound("This playlist is not available.") }
+        return EditablePlaylist(
+            title: "Liked Music", isOwn: false,
+            entries: tracks.map { .init(track: $0, entryID: nil) }, hasUnreadableRows: true
+        )
+    }
+
+    private static func isAuthExpired(_ error: any Error) -> Bool {
+        if case LastWaveError.authExpired = error { return true }
+        if case LastWaveError.http(status: 401) = error { return true }
+        return false
+    }
+
     /// What the account played last, newest first.
     func history() async throws -> [HistoryGroup] {
         Self.sections(try await signedInPage("FEmusic_history", namesDays: true))["contents"].array.compactMap { section in
@@ -350,8 +396,7 @@ struct YouTubeCatalog: MusicCatalog {
     private func signedInPage(_ id: String, namesDays: Bool = false) async throws -> JSONNode {
         let root = try await browse(id, namesDays: namesDays)
         // YouTube answers a worn-out login with the page everyone sees.
-        let marks = root["responseContext", "serviceTrackingParams"].all("params").flatMap(\.array)
-        if marks.contains(where: { $0["key"].string == "logged_in" && $0["value"].string == "0" }) { throw LastWaveError.http(status: 401) }
+        if root.isLoggedOut { throw LastWaveError.authExpired("YouTube Music session expired. Please sign in again.") }
         return root
     }
 

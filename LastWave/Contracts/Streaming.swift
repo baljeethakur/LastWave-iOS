@@ -2,6 +2,8 @@ import Foundation
 
 enum LastWaveError: LocalizedError, Equatable, Sendable {
     case invalidInput(String)
+    /// A login the service turned away, as opposed to any other failure.
+    case authExpired(String)
     case http(status: Int)
     case badResponse(String)
     case notFound(String)
@@ -9,7 +11,8 @@ enum LastWaveError: LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidInput(let message), .badResponse(let message), .notFound(let message), .unplayable(let message): message
+        case .invalidInput(let message), .authExpired(let message), .badResponse(let message), .notFound(let message),
+             .unplayable(let message): message
         case .http(let status): "The server answered with an error (\(status))."
         }
     }

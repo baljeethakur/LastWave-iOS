@@ -13,15 +13,32 @@ struct YouTubeLibrary: Sendable {
     // MARK: Account
 
     func account() async throws -> MusicAccount {
-        guard let header = try await post("account/account_menu", [:]).all("activeAccountHeaderRenderer").first,
-              let name = MusicParser.text(header["accountName"]) else { throw LastWaveError.http(status: 401) }
-        return MusicAccount(service: .youTube, name: name, artworkURL: MusicParser.artworkURL(header["accountPhoto"], side: 176))
+        let root: JSONNode
+        do {
+            root = try await post("account/account_menu", [:])
+        } catch LastWaveError.http(status: 401) {
+            throw LastWaveError.authExpired("YouTube Music session expired. Please sign in again.")
+        }
+        // Only a session YouTube rejects is refused; a missing profile name is fetched later.
+        guard !root.isLoggedOut else {
+            throw LastWaveError.authExpired("YouTube Music session expired. Please sign in again.")
+        }
+        let header = root.all("activeAccountHeaderRenderer").first ?? root.all("googleAccountHeaderRenderer").first
+        let name = header.flatMap {
+            MusicParser.text($0["accountName"]) ?? MusicParser.text($0["name"]) ?? MusicParser.text($0["channelHandle"])
+        } ?? "Google account"
+        let artwork = header.flatMap {
+            MusicParser.artworkURL($0["accountPhoto"], side: 176) ?? MusicParser.artworkURL($0["avatar"], side: 176)
+        }
+        return MusicAccount(service: .youTube, name: name, artworkURL: artwork)
     }
 
     func channels() async throws -> [YouTubeChannel] {
         let page = try await tube.page("getAccountSwitcherEndpoint", session: session)
         // The answer starts with characters that keep other sites from running it.
-        guard let start = page.firstIndex(of: UInt8(ascii: "{")) else { throw LastWaveError.http(status: 401) }
+        guard let start = page.firstIndex(of: UInt8(ascii: "{")) else {
+            throw LastWaveError.authExpired("YouTube Music session expired. Please sign in again.")
+        }
         return Self.channels(in: JSONNode(Data(page[start...])), session: session)
     }
 

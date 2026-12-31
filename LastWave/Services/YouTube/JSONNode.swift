@@ -27,6 +27,14 @@ struct JSONNode: @unchecked Sendable {
         }
     }
 
+    /// YouTube answered as if nobody were signed in: an auth error, or `logged_in` tracking saying 0.
+    var isLoggedOut: Bool {
+        let code = self["error", "code"].int, status = self["error", "status"].string ?? ""
+        if code == 401 || code == 403 || ["UNAUTHENTICATED", "PERMISSION_DENIED"].contains(status.uppercased()) { return true }
+        let marks = self["responseContext", "serviceTrackingParams"].all("params").flatMap(\.array)
+        return marks.contains { $0["key"].string == "logged_in" && $0["value"].string == "0" }
+    }
+
     /// Every value stored under `key`, at any depth. Only values that share a list keep their order.
     func all(_ key: String) -> [JSONNode] {
         if let list = raw as? NSArray { return list.flatMap { JSONNode(raw: $0).all(key) } }

@@ -81,6 +81,40 @@ struct YouTubeLibraryTests {
         #expect(fake.state.withLock { $0.liked } == ["b"])
         #expect(fake.state.withLock { $0.playlists["PL1"]?.songs } == ["a"])
     }
+
+    @Test func aMissingProfileNameDoesNotRefuseSignIn() async throws {
+        let session = try #require(YouTubeSession(cookies: CookieText.parse(googleCookies)))
+        let nameless = FakeYouTube(answer: { _ in
+            (200, Data(#"{"x":{"activeAccountHeaderRenderer":{"accountPhoto":{"thumbnails":[]}}}}"#.utf8))
+        })
+        #expect(try await YouTubeLibrary(session: session, tube: nameless.tube).account().name == "Google account")
+        let loggedOut = FakeYouTube(answer: { _ in
+            (200, Data(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]}}"#.utf8))
+        })
+        await #expect(throws: LastWaveError.self) { try await YouTubeLibrary(session: session, tube: loggedOut.tube).account() }
+        do {
+            _ = try await YouTubeLibrary(session: session, tube: loggedOut.tube).account()
+            Issue.record("a logged-out answer should throw")
+        } catch LastWaveError.authExpired {
+        } catch {
+            Issue.record("expected authExpired, got \(error)")
+        }
+    }
+
+    @Test func likedSongsFallBackToTheQueueWhenBrowsingFails() async throws {
+        let session = try #require(YouTubeSession(cookies: CookieText.parse(googleCookies)))
+        let fake = FakeYouTube(answer: { request in
+            guard request.url?.lastPathComponent == "next" else { return (404, Data()) }
+            return (200, Data(#"""
+                {"contents":{"x":{"playlistPanelRenderer":{"contents":[
+                {"playlistPanelVideoRenderer":{"videoId":"a","title":{"runs":[{"text":"Song a"}]}}}]}}}}
+                """#.utf8))
+        })
+        let list = try await YouTubeLibrary(session: session, tube: fake.tube).catalog.editablePlaylist(id: YouTubeLibrary.likedID)
+        #expect(list.title == "Liked Music")
+        #expect(list.entries.map(\.track.id) == ["a"])
+        #expect(list.hasUnreadableRows)
+    }
 }
 
 private let bearer = String(repeating: "t", count: 120)

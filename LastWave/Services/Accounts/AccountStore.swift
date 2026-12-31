@@ -99,7 +99,7 @@ final class AccountStore: AccountManaging {
         }
         do {
             return (session, try await YouTubeLibrary(session: session, tube: tube).account())
-        } catch LastWaveError.http(status: 401) {
+        } catch let error where Self.isAuthExpired(error) {
             throw LastWaveError.invalidInput("YouTube Music doesn't accept this login. Sign in again and use the new cookies.")
         }
     }
@@ -178,13 +178,19 @@ final class AccountStore: AccountManaging {
 
     private static func signedOut(_ service: MusicService) -> LastWaveError { .invalidInput("Sign in to \(service.title) first.") }
 
+    private static func isAuthExpired(_ error: any Error) -> Bool {
+        if case LastWaveError.authExpired = error { return true }
+        if case LastWaveError.http(status: 401) = error { return true }
+        return false
+    }
+
     /// Remembers when a service turns the login away, so that the user is asked to sign in again.
     func noticingExpiry<Value: Sendable>(_ service: MusicService, _ work: @Sendable () async throws -> Value) async throws -> Value {
         do {
             let value = try await work()
             if account(for: service)?.isExpired == true { mark(service, isExpired: false) }
             return value
-        } catch LastWaveError.http(status: 401) {
+        } catch let error where Self.isAuthExpired(error) {
             mark(service, isExpired: true)
             throw LastWaveError.badResponse("Your \(service.title) login has expired. Sign in again under Settings, Accounts.")
         }
