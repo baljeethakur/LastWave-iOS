@@ -173,18 +173,19 @@ actor YouTubeStreamResolver: StreamResolving {
 
         // A flagged visitor triggers the bot check for every client until it is rotated, so rotate
         // once and retry this client as somebody new. Tokens are minted for a visitor, so the retry
-        // starts with a fresh proof too. A signed-in ask keeps its own session.
-        guard account == nil, mayRotate, claimVisitorRotation() else {
+        // starts with a fresh proof too.
+        guard mayRotate, claimVisitorRotation() else {
             if let refusal { throw refusal }
             return nil
         }
         var rotated = false
         for _ in 0..<(isHeadset ? 2 : 1) {
             guard let fresh = await tube.newVisitor(), fresh != visitor else { break }
+            try Task.checkCancellation()
             rotated = true
             if isHeadset { spareVisitor = fresh } else { await tube.adoptVisitor(fresh, replacing: visitor) }
             do {
-                if let found = try await ask(client, for: key, as: nil, visitor: fresh, scriptPath: scriptPath) { return found }
+                if let found = try await ask(client, for: key, as: account, visitor: fresh, scriptPath: scriptPath) { return found }
             } catch let error as Refusal {
                 if error.isFinal { throw error }
                 if !error.isBotCheck, !isHeadset { throw error }
