@@ -190,13 +190,20 @@ enum LastWaveLyrics {
             let next = entries.dropFirst(index + 1).first { $0.start > entry.start && $0.isBackground == entry.isBackground }?.start
             let lineEnd: Double = entry.end ?? next ?? answer.durationMs ?? (entry.start + 5_000)
             let end = max(entry.start, min(lineEnd, next ?? .infinity))
+            let sung = words(of: entry, lineEnd: end)
+            let romanized = entry.romanized
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : $0 }
             lines.append(LyricLine(
                 id: index,
                 text: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
                 start: entry.start / 1_000,
                 end: end / 1_000,
-                words: words(of: entry, lineEnd: end),
-                romanized: entry.romanized.flatMap { $0.isEmpty ? nil : $0 },
+                words: sung,
+                romanized: romanized,
+                romanizedWords: romanized.map {
+                    RomanizedSyllables.align(romanized: $0, source: sung, lineStart: entry.start / 1_000, lineEnd: end / 1_000)
+                } ?? [],
                 role: entry.isBackground ? .background : entry.vocalist == "v2" ? .duet : .lead
             ))
         }

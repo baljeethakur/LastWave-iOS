@@ -19,7 +19,36 @@ struct LyricLine: Codable, Hashable, Identifiable, Sendable {
     /// Empty when the line has no word timing.
     var words: [LyricWord] = []
     var romanized: String?
+    /// Timing for the romanized line, when the source sent it or it was aligned.
+    var romanizedWords: [LyricWord] = []
     var role: Role = .lead
+
+    init(
+        id: Int, text: String, start: TimeInterval, end: TimeInterval, words: [LyricWord] = [],
+        romanized: String? = nil, romanizedWords: [LyricWord] = [], role: Role = .lead
+    ) {
+        self.id = id
+        self.text = text
+        self.start = start
+        self.end = end
+        self.words = words
+        self.romanized = romanized
+        self.romanizedWords = romanizedWords
+        self.role = role
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        start = try container.decode(TimeInterval.self, forKey: .start)
+        end = try container.decode(TimeInterval.self, forKey: .end)
+        words = try container.decodeIfPresent([LyricWord].self, forKey: .words) ?? []
+        romanized = try container.decodeIfPresent(String.self, forKey: .romanized)
+        // Lyrics cached before romanized timing existed have no such key.
+        romanizedWords = try container.decodeIfPresent([LyricWord].self, forKey: .romanizedWords) ?? []
+        role = try container.decodeIfPresent(Role.self, forKey: .role) ?? .lead
+    }
 }
 
 struct Lyrics: Codable, Hashable, Sendable {

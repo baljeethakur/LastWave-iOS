@@ -265,9 +265,9 @@ private struct LyricRow: View {
             LyricText(line: line, isTimed: isTimed, isLit: isLit)
                 .waveFont(line.role == .background ? .section : isTimed ? .display : .title)
             if let romanized, !romanized.isEmpty {
-                Text(romanized)
+                // The romanized line sweeps with the singing, like the line it sounds out.
+                LyricText(romanized: romanized, of: line, isTimed: isTimed, isLit: isLit)
                     .font(.body)
-                    .foregroundStyle(Color.primary.opacity(isLit ? PlayerInk.secondary : PlayerInk.otherLyric))
             }
             if let translation {
                 Text(translation)
@@ -289,6 +289,8 @@ private struct LyricText: View {
     let line: LyricLine
     let isTimed: Bool
     let isLit: Bool
+    /// Set for the romanized line: plain sweep, no letter wave or glow.
+    var isRomanized = false
 
     @Environment(AppServices.self) private var services
     @Environment(\.colorScheme) private var scheme
@@ -301,6 +303,17 @@ private struct LyricText: View {
         self.isLit = isLit
         words = LyricsTiming.sweep(of: line)
         movesLetters = LyricsTiming.lettersStandAlone(in: line.text)
+    }
+
+    init(romanized: String, of line: LyricLine, isTimed: Bool, isLit: Bool) {
+        var shown = line
+        shown.text = romanized
+        self.line = shown
+        self.isTimed = isTimed
+        self.isLit = isLit
+        isRomanized = true
+        words = RomanizedSyllables.forLine(line, text: romanized)
+        movesLetters = false
     }
 
     private let words: [LyricWord]
@@ -316,14 +329,17 @@ private struct LyricText: View {
                 text { $0.customAttribute(LyricWordIndex(value: $1)) }
                     .textRenderer(LyricRenderer(
                         fills: fills, swells: sweeps && !reduceMotion ? words.map { LyricsTiming.swell(from: $0.start, to: $0.end, at: time) } : [],
-                        lift: movesLetters ? lift : 0, glow: scheme == .dark ? 0.7 : 0.25,
-                        unsung: isLit ? PlayerInk.unsungWord : PlayerInk.otherLyric, sung: isLit ? 1 : 0
+                        lift: movesLetters ? lift : 0, glow: isRomanized ? 0 : scheme == .dark ? 0.7 : 0.25,
+                        unsung: isRomanized ? PlayerInk.otherLyric : isLit ? PlayerInk.unsungWord : PlayerInk.otherLyric,
+                        sung: isLit ? (isRomanized ? PlayerInk.secondary : 1) : 0
                     ))
             } else {
                 // Whole words light up instead of being swept.
                 text { word, index in
                     let fill = fills.indices.contains(index) ? fills[index] : 1
-                    return word.foregroundStyle(Color.primary.opacity(isLit ? PlayerInk.unsungWord + (1 - PlayerInk.unsungWord) * fill : PlayerInk.otherLyric))
+                    let base = isRomanized ? PlayerInk.otherLyric : PlayerInk.unsungWord
+                    let top = isRomanized ? PlayerInk.secondary : 1
+                    return word.foregroundStyle(Color.primary.opacity(isLit ? base + (top - base) * fill : PlayerInk.otherLyric))
                 }
             }
         }

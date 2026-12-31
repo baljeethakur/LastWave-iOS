@@ -90,6 +90,7 @@ final class TTMLParser: NSObject, XMLParserDelegate {
         var isWord = false
         var isBacking = false
         var isSkipped = false
+        var isRoman = false
     }
 
     private struct Row {
@@ -112,6 +113,8 @@ final class TTMLParser: NSObject, XMLParserDelegate {
     private var singer: String?
     private var lead = Row()
     private var backing = Row()
+    private var roman = Row()
+    private var romanText = ""
     private var text = ""
 
     static func lines(from text: String) -> [LyricLine] {
@@ -135,14 +138,17 @@ final class TTMLParser: NSObject, XMLParserDelegate {
         case "p":
             spans = [Span(start: start, end: end)]
             singer = attributes["ttm:agent"]
-            (lead, backing) = (Row(), Row())
+            (lead, backing, roman) = (Row(), Row(), Row())
+            romanText = ""
         case "span":
             guard let around = spans.last else { return }
             let role = attributes["ttm:role"]
             spans.append(Span(
-                start: start ?? around.start, end: end ?? around.end, isWord: role == nil && start != nil,
+                start: start ?? around.start, end: end ?? around.end,
+                isWord: (role == nil || role == "x-roman") && start != nil,
                 isBacking: around.isBacking || role == "x-bg",
-                isSkipped: around.isSkipped || role == "x-translation" || role == "x-roman"
+                isSkipped: around.isSkipped || role == "x-translation",
+                isRoman: around.isRoman || role == "x-roman"
             ))
         case "br": text = " "
         default: break
@@ -153,16 +159,33 @@ final class TTMLParser: NSObject, XMLParserDelegate {
         if !spans.isEmpty { text += string }
     }
 
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        if !spans.isEmpty { text += String(decoding: CDATABlock, as: UTF8.self) }
+    }
+
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
         takeText()
         switch name.split(separator: ":").last {
         case "span": if spans.count > 1 { spans.removeLast() }
         case "p":
             let isSecond = singer.map { !groups.contains($0) && $0 != firstSinger ?? "v1" } ?? false
-            lines += [
+            var sung = [
                 lead.line(start: spans.first?.start, end: spans.first?.end, role: isSecond ? .duet : .lead),
                 backing.line(start: nil, end: nil, role: .background),
             ].compactMap(\.self)
+            // Romanization rides on the lead line, or the backing line when there is no lead.
+            let romanized = romanText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !romanized.isEmpty, !sung.isEmpty {
+                sung[0].romanized = romanized
+                let timed = roman.isLoose ? [] : (LyricLine(pieces: roman.pieces)?.words ?? [])
+                sung[0].romanizedWords = RomanizedSyllables.spellsSame(timed, as: romanized)
+                    ? timed
+                    : RomanizedSyllables.align(
+                        romanized: romanized, source: sung[0].words, lineStart: sung[0].start,
+                        lineEnd: sung[0].end > sung[0].start ? sung[0].end : nil
+                    )
+            }
+            lines += sung
             spans = []
         default: break
         }
@@ -173,7 +196,11 @@ final class TTMLParser: NSObject, XMLParserDelegate {
         guard let span = spans.last, !span.isSkipped, !text.isEmpty else { return }
         let isLoose = !span.isWord && !text.allSatisfy(\.isWhitespace)
         let piece = LyricPiece(text: text, start: span.start ?? 0, end: span.end ?? 0)
-        if span.isBacking {
+        if span.isRoman {
+            romanText += text
+            roman.pieces.append(piece)
+            roman.isLoose = roman.isLoose || isLoose
+        } else if span.isBacking {
             backing.pieces.append(piece)
             backing.isLoose = backing.isLoose || isLoose
         } else {
