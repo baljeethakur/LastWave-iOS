@@ -86,7 +86,7 @@ struct RecognitionView: View {
             do {
                 let song = try await services.recognizer.recognize()
                 let row = ImportedRow(title: song.title, artist: song.artist, album: song.album)
-                let track = try? await SongFinder(catalog: services.catalog).find(row)
+                let track = try? await SongFinder(catalog: services.catalog, known: SongFinder.knownTracks(in: services.library)).find(row)
                 if !Task.isCancelled { stage = .found(song, track) }
             } catch {
                 if !Task.isCancelled { stage = .failed(error.localizedDescription) }

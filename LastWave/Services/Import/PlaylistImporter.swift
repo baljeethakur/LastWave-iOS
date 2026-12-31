@@ -98,11 +98,12 @@ final class PlaylistImporter: PlaylistImporting {
 
     // MARK: Matching
 
+
     private func match(_ list: ImportedList) async throws -> (found: [Track], missing: [String]) {
         let rows = list.rows
         guard !rows.isEmpty else { return ([], []) }
         state = .matching(title: list.title, done: 0, total: rows.count)
-        let finder = SongFinder(catalog: catalog)
+        let finder = SongFinder(catalog: catalog, known: SongFinder.knownTracks(in: library))
         var found = [Track?](repeating: nil, count: rows.count)
         var lastError: (any Error)?
         var failures = 0

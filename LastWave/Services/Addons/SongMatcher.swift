@@ -330,6 +330,10 @@ enum SongMatcher {
         return creditsOverlap(wanted, found)
     }
 
+    static let creditSeparators = TextPattern(
+        #"\s*[,&;/•]\s*|\s+(?:x|feat\.?|ft\.?|featuring|with)\s+"#, ignoringCase: true
+    )
+
     /// One whole credited name on both sides, however the rest of the credit is spelled.
     /// A shared surname alone proves nothing; the same first name with a differently
     /// spelled surname (Chouhan/Chauhan) does.
@@ -516,9 +520,6 @@ private extension SongMatcher {
     ] as [(String, Set<String>)]).map { (TextPattern("\\p{Script=\($0.0)}"), $0.1) }
 
     static let creditStopWords: Set<String> = ["the", "and", "feat", "ft", "featuring", "with"]
-    static let creditSeparators = TextPattern(
-        #"\s*[,&;/•]\s*|\s+(?:x|feat\.?|ft\.?|featuring|with)\s+"#, ignoringCase: true
-    )
     static let matchNoiseWords: Set<String> = [
         "official", "audio", "video", "visualizer", "lyrics", "lyric", "hd", "hq", "4k", "track", "music", "ost",
         "soundtrack", "lyrical", "full",
