@@ -128,6 +128,18 @@ actor InnerTube {
         lastLoad = .distantPast
     }
 
+    /// Takes a fresh visitor in place of a flagged one, unless a newer one has already replaced it.
+    func adoptVisitor(_ fresh: String, replacing old: String?) {
+        guard config != nil, config?.visitorData == old || config?.visitorData == nil else { return }
+        config?.visitorData = fresh
+    }
+
+    /// Drops a flagged visitor when no fresh one could be had, so the next call starts a new session.
+    func dropVisitor(replacing old: String?) {
+        guard config?.visitorData == old else { return }
+        forgetVisitor()
+    }
+
     /// The current visitor, and where the player script that goes with it is.
     func player() async -> (visitor: String?, script: String?) {
         let config = await currentConfig()

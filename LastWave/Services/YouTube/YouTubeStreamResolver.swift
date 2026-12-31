@@ -36,7 +36,9 @@ actor YouTubeStreamResolver: StreamResolving {
     private var withoutOpus: Set<String> = []
     /// Replaces the visitor for the headset clients: YouTube refuses about one in seven there, always the same ones.
     private var spareVisitor: String?
-    private var noNewVisitorUntil = Date.distantPast
+    /// When a flagged visitor was last rotated, and how often: one rotation per resolve, at most one per ten seconds.
+    private var lastVisitorRotation = Date.distantPast
+    private var visitorRotations = 0
     /// Whether the signed-in account gets Premium's files, and until when that is known.
     private var premium: (session: YouTubeSession, isOn: Bool, until: Date)?
     private var checkingPremium: Task<Void, Never>?
@@ -110,10 +112,11 @@ actor YouTubeStreamResolver: StreamResolving {
         resting = resting.filter { $0.value > now() }
         let ordered = asked.filter { resting[$0.id] == nil } + asked.filter { resting[$0.id] != nil }
         let deadline = now().addingTimeInterval(30)
+        let rotationsAtStart = visitorRotations
         var reason: String?
         for client in ordered where now() < deadline {
             do {
-                if let found = try await ask(client, for: key) {
+                if let found = try await ask(client, for: key, mayRotate: visitorRotations == rotationsAtStart) {
                     failures[client.id] = 0
                     return found
                 }
@@ -150,28 +153,55 @@ actor YouTubeStreamResolver: StreamResolving {
         try await ask(client, for: Key(id: id, isSmall: isSmall))?.stream
     }
 
-    private func ask(_ client: InnerTube.Client, for key: Key, as account: YouTubeSession? = nil) async throws -> Found? {
+    private func ask(
+        _ client: InnerTube.Client, for key: Key, as account: YouTubeSession? = nil, mayRotate: Bool = true
+    ) async throws -> Found? {
         let player = await tube.player()
-        guard client.name == "VISIONOS" else { return try await ask(client, for: key, as: account, visitor: player.visitor, scriptPath: player.script) }
+        let isHeadset = client.name == "VISIONOS"
+        let visitor = isHeadset ? spareVisitor ?? player.visitor : player.visitor
+        let scriptPath = isHeadset ? nil : player.script
 
         var refusal: Refusal?
         do {
-            if let found = try await ask(client, for: key, as: nil, visitor: spareVisitor ?? player.visitor, scriptPath: nil) { return found }
+            if let found = try await ask(client, for: key, as: account, visitor: visitor, scriptPath: scriptPath) { return found }
+            // Only the headset clients also rotate on a plain refusal: YouTube turns away whole visitors there.
+            guard isHeadset else { return nil }
         } catch let error as Refusal {
             guard error.isBotCheck else { throw error }
             refusal = error
         }
-        for _ in 0..<2 where now() >= noNewVisitorUntil {
-            guard let visitor = await tube.newVisitor() else { break }
-            if let found = try? await ask(client, for: key, as: nil, visitor: visitor, scriptPath: nil) {
-                spareVisitor = visitor
-                return found
+
+        // A flagged visitor triggers the bot check for every client until it is rotated, so rotate
+        // once and retry this client as somebody new. Tokens are minted for a visitor, so the retry
+        // starts with a fresh proof too. A signed-in ask keeps its own session.
+        guard account == nil, mayRotate, claimVisitorRotation() else {
+            if let refusal { throw refusal }
+            return nil
+        }
+        var rotated = false
+        for _ in 0..<(isHeadset ? 2 : 1) {
+            guard let fresh = await tube.newVisitor(), fresh != visitor else { break }
+            rotated = true
+            if isHeadset { spareVisitor = fresh } else { await tube.adoptVisitor(fresh, replacing: visitor) }
+            do {
+                if let found = try await ask(client, for: key, as: nil, visitor: fresh, scriptPath: scriptPath) { return found }
+            } catch let error as Refusal {
+                if error.isFinal { throw error }
+                if !error.isBotCheck, !isHeadset { throw error }
+                refusal = refusal ?? error
             }
         }
-        // Then it's the song or the network.
-        if now() >= noNewVisitorUntil { noNewVisitorUntil = now().addingTimeInterval(300) }
+        if !rotated, !isHeadset { await tube.dropVisitor(replacing: visitor) }
         if let refusal { throw refusal }
         return nil
+    }
+
+    /// One rotation claim per ten seconds, whoever asks first.
+    private func claimVisitorRotation() -> Bool {
+        guard now().timeIntervalSince(lastVisitorRotation) >= 10 else { return false }
+        lastVisitorRotation = now()
+        visitorRotations += 1
+        return true
     }
 
     private func ask(

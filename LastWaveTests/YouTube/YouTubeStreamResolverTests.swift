@@ -127,6 +127,43 @@ struct YouTubeStreamResolverTests {
         #expect(await fake.calls.filter { $0.url?.lastPathComponent == "visitor_id" }.count == 1)
     }
 
+    @Test func aBotCheckRotatesTheVisitorForAnyClient() async throws {
+        let clock = TestClock()
+        let fake = FakeYouTube(answer: { request in
+            if request.url?.lastPathComponent == "visitor_id" {
+                return (200, Data(#"{"responseContext":{"visitorData":"FRESHVISITOR01234%3D"}}"#.utf8))
+            }
+            return request.value(forHTTPHeaderField: "X-Goog-Visitor-Id") == "FRESHVISITOR01234%3D"
+                ? (200, Self.player()) : (200, Self.refusal("Sign in to confirm you're not a bot"))
+        })
+        let resolver = YouTubeStreamResolver(tube: fake.tube, now: { clock.now })
+        let kids = YouTubeStreamResolver.clients[2]
+        #expect(try await resolver.ask(kids, for: track.id) != nil)
+        #expect(await fake.players == ["ANDROID_KIDS 7.36.1", "ANDROID_KIDS 7.36.1"])
+        #expect(await fake.calls.filter { $0.url?.lastPathComponent == "visitor_id" }.count == 1)
+        // The fresh visitor is the shared one now, so the next ask needs no rotation.
+        #expect(try await resolver.ask(kids, for: track.id) != nil)
+        #expect(await fake.calls.filter { $0.url?.lastPathComponent == "visitor_id" }.count == 1)
+    }
+
+    @Test func visitorRotationWaitsOutItsCooldown() async throws {
+        let clock = TestClock()
+        let fake = FakeYouTube(answer: { request in
+            if request.url?.lastPathComponent == "visitor_id" {
+                return (200, Data(#"{"responseContext":{"visitorData":"FRESHVISITOR01234%3D"}}"#.utf8))
+            }
+            return (200, Self.refusal("Sign in to confirm you're not a bot"))
+        })
+        let resolver = YouTubeStreamResolver(tube: fake.tube, now: { clock.now })
+        let kids = YouTubeStreamResolver.clients[2]
+        await #expect(throws: (any Error).self) { try await resolver.ask(kids, for: track.id) }
+        await #expect(throws: (any Error).self) { try await resolver.ask(kids, for: track.id) }
+        #expect(await fake.calls.filter { $0.url?.lastPathComponent == "visitor_id" }.count == 1)
+        clock.advance(11)
+        await #expect(throws: (any Error).self) { try await resolver.ask(kids, for: track.id) }
+        #expect(await fake.calls.filter { $0.url?.lastPathComponent == "visitor_id" }.count == 2)
+    }
+
     @Test func prefersOpusOnAFastLineUntilItFails() async throws {
         let fake = FakeYouTube(answer: { _ in (200, Self.player(hasShortOpus: true)) }, file: { _ in (206, Data(count: 262_144)) })
         let resolver = YouTubeStreamResolver(tube: fake.tube, now: { Self.start })
