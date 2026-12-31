@@ -131,8 +131,9 @@ struct MixPlan: Equatable, Sendable {
         case .holdOutgoing: (1 - pow(time, 4), sin(time * .pi / 2))
         case .bassSwap: time < 0.5 ? (1, sin(time * .pi)) : (cos((time - 0.5) * .pi), 1)
         }
-        // Two loud songs that peak on the same beat would clip. With one low end between them there is more room.
-        let trim = min(1, (shape == .bassSwap ? 1.4 : 1.2) / (outgoing + incoming))
+        // Two loud songs that peak on the same beat would clip, plainly heard on Bluetooth where no
+        // speaker limiter follows, so together they never pass full scale.
+        let trim = min(1, 1 / (outgoing + incoming))
         return (outgoing * trim, incoming * trim)
     }
 

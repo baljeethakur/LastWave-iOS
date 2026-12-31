@@ -139,7 +139,7 @@ struct MixPlannerTests {
             let plan = MixPlan(cueOut: 0, length: 10, shape: shape, bassSwap: (0.5, 1))
             for step in 0...100 {
                 let volume = plan.volumes(at: Double(step) / 100)
-                #expect(volume.outgoing + volume.incoming <= 1.4001)
+                #expect(volume.outgoing + volume.incoming <= 1.0001)
                 #expect(volume.outgoing + volume.incoming >= 0.99)
             }
             #expect(plan.volumes(at: 0).outgoing == 1 && plan.volumes(at: 0).incoming == 0)
