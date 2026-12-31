@@ -195,7 +195,14 @@ enum LastWaveLyrics {
             ))
         }
         guard !lines.isEmpty else { return nil }
-        return Lyrics(lines: lines, sync: lines.contains { !$0.words.isEmpty } ? .word : .line, source: LyricsSource.lastWave.title)
+        let sync: Lyrics.Sync = if !Lyrics.hasSyncTimestamps(lines) {
+            .none
+        } else if lines.contains(where: { !$0.words.isEmpty }) {
+            .word
+        } else {
+            .line
+        }
+        return Lyrics(lines: lines, sync: sync, source: LyricsSource.lastWave.title)
     }
 
     /// Joins follow the line's own text, since spaces between timed pieces are not always sent. Missing ends

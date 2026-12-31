@@ -4,8 +4,31 @@ extension Lyrics {
     /// Nil without lines.
     init?(_ lines: [LyricLine], from source: LyricsSource) {
         guard !lines.isEmpty else { return nil }
-        let sync: Sync = lines.contains { !$0.words.isEmpty } ? .word : lines.contains { $0.end > $0.start } ? .line : .none
+        let sync: Sync = if !Self.hasSyncTimestamps(lines) {
+            .none
+        } else if lines.contains(where: { !$0.words.isEmpty }) {
+            .word
+        } else if lines.contains(where: { $0.end > $0.start }) {
+            .line
+        } else {
+            .none
+        }
         self.init(lines: lines, sync: sync, source: source.title)
+    }
+
+    /// False when two or more sung lines all sit at zero with no positive word start: untimed provider
+    /// rows or `[00:00.00]` placeholders, which would pin auto-follow to the last line. Blank and credit
+    /// rows do not count, so a timed footer cannot keep them looking synced.
+    static func hasSyncTimestamps(_ lines: [LyricLine]) -> Bool {
+        let sung = lines.filter {
+            (!$0.text.allSatisfy(\.isWhitespace) || $0.words.contains { !$0.text.allSatisfy(\.isWhitespace) })
+                && !LRCParser.isCredit($0.text)
+        }
+        return switch sung.count {
+        case 0: false
+        case 1: true
+        default: sung.contains { $0.start > 0 || $0.words.contains { $0.start > 0 } }
+        }
     }
 }
 

@@ -51,6 +51,22 @@ struct LRCParserTests {
         #expect(lines[1].words.map(\.text) == ["ooh"])
     }
 
+    @Test func untimedAllZeroLyricsArePlainNotSynced() {
+        let zero = LRCParser.lines(from: "[00:00.00]First\n[00:00.00]Second\n[00:00.00]Third")
+        #expect(Lyrics(zero, from: .lrclib)?.sync == .none)
+        // A timed credit footer does not make untimed sung lines synced.
+        let withFooter = zero + [LyricLine(id: 3, text: "Written by Someone", start: 200, end: 205)]
+        #expect(!Lyrics.hasSyncTimestamps(withFooter))
+        // One sung line, or any positive line or word start, still counts as timed.
+        #expect(Lyrics.hasSyncTimestamps(Array(zero.prefix(1))))
+        #expect(Lyrics.hasSyncTimestamps(zero + [LyricLine(id: 3, text: "Later", start: 5, end: 8)]))
+        var wordTimed = zero
+        wordTimed[1].words = [LyricWord(text: "Second", start: 2, end: 3)]
+        #expect(Lyrics.hasSyncTimestamps(wordTimed))
+        let timed = LRCParser.lines(from: "[00:00.00]First\n[00:05.00]Second")
+        #expect(Lyrics(timed, from: .lrclib)?.sync == .line)
+    }
+
     @Test func creditsAreDropped() {
         let lines = LRCParser.lines(from: "[00:00.00]作词 : 某人\n[00:01.00]Written by Someone\n[00:02.00]Words that I wrote by the sea\n")
         #expect(lines.map(\.text) == ["Words that I wrote by the sea"])
