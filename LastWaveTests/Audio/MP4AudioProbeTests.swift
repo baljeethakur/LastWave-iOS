@@ -1,3 +1,4 @@
+import AVFoundation
 import Testing
 @testable import LastWave
 
@@ -17,6 +18,14 @@ struct MP4AudioProbeTests {
         let stsd = box("stsd", number(0) + number(1), box(entry, [UInt8](repeating: 0, count: 36)))
         let moov = box("trak", box("mdia", box("minf", box("stbl", stsd))))
         #expect(MP4AudioProbe.probe(moov: moov) == .init(codec: codec, isAtmos: atmos))
+    }
+
+    @Test func trackSubtypesAreRead() {
+        func code(_ text: String) -> FourCharCode { text.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
+        #expect(PreparedSong.found(code("aac ")) == .init(codec: .aac, isAtmos: false))
+        #expect(PreparedSong.found(code("ec-3")) == .init(codec: .eac3, isAtmos: true))
+        #expect(PreparedSong.found(code("ac-3")) == .init(codec: .ac3, isAtmos: false))
+        #expect(PreparedSong.found(code("zzzz")) == nil)
     }
 
     @Test func garbageIsUnknown() {

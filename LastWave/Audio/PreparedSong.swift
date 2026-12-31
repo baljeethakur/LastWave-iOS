@@ -4,7 +4,7 @@ import AVFoundation
 @MainActor
 struct PreparedSong {
     let entryID: QueueEntry.ID
-    let stream: AudioStream
+    private(set) var stream: AudioStream
     /// True when it was resolved past every cache, so another try would change nothing.
     let isFresh: Bool
     let item: AVPlayerItem
@@ -22,11 +22,40 @@ struct PreparedSong {
         self.loader = loader
         item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
-        // The system renders HLS and Atmos itself; neither lets an app at the samples.
+        // The system renders HLS itself; it does not let an app at the samples.
         if case .hls = stream.source { return }
-        guard !stream.quality.isAtmos, stream.quality.codec != .eac3 else { return }
         // A failure here also fails the item, which is where the engine handles it.
-        if let track = try? await asset.loadTracks(withMediaType: .audio).first { item.audioMix = equalizer.audioMix(for: track) }
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
+        // The label follows the track that arrived, not the one that was promised:
+        // an AAC file sent as Atmos is labelled AAC and gets its equalizer back.
+        if let description = try? await track.load(.formatDescriptions).first,
+           let found = Self.found(CMFormatDescriptionGetMediaSubType(description)) {
+            var quality = stream.quality.corrected(by: found)
+            if quality != stream.quality, !quality.isLossless, quality.bitrate == nil,
+               let rate = try? await track.load(.estimatedDataRate), rate > 0 {
+                quality.bitrate = Int(rate)
+            }
+            var corrected = stream
+            corrected.quality = quality
+            self.stream = corrected
+        }
+        guard !self.stream.quality.isAtmos, self.stream.quality.codec != .eac3 else { return }
+        item.audioMix = equalizer.audioMix(for: track)
+    }
+
+    /// The codec a track's format description names, if it is one we label.
+    static func found(_ subtype: FourCharCode) -> MP4AudioProbe.Found? {
+        let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: subtype >> $0) }
+        return switch String(decoding: bytes, as: Unicode.ASCII.self) {
+        case "aac ", "mp4a": .init(codec: .aac, isAtmos: false)
+        case "flac", "fLaC": .init(codec: .flac, isAtmos: false)
+        case "alac": .init(codec: .alac, isAtmos: false)
+        case "ec-3", "ac-4": .init(codec: .eac3, isAtmos: true)
+        case "ac-3": .init(codec: .ac3, isAtmos: false)
+        case "opus", "Opus": .init(codec: .opus, isAtmos: false)
+        case ".mp3", "mp3 ": .init(codec: .mp3, isAtmos: false)
+        default: nil
+        }
     }
 
     static func asset(for source: StreamSource) -> (AVURLAsset, MediaLoader?) {
