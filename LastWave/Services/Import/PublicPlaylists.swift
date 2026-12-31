@@ -23,7 +23,9 @@ struct PublicPlaylists: Sendable {
 
     static func guestToken(in page: Data) -> String? {
         let html = String(decoding: page, as: UTF8.self)
-            .replacing("&quot;", with: "\"").replacing("\\\"", with: "\"")
+            .replacing("&quot;", with: "\"").replacing("&#39;", with: "'").replacing("&apos;", with: "'")
+            .replacing("&lt;", with: "<").replacing("&gt;", with: ">").replacing("&amp;", with: "&")
+            .replacing("\\\"", with: "\"")
         return html.firstMatch(of: /"accessToken"\s*:\s*"([^"]+)"/).map { String($0.output.1) }
     }
 

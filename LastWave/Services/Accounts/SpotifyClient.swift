@@ -107,10 +107,14 @@ actor SpotifyClient {
 
     private func playlist(id: String, firstPageMayFail: Bool) async throws -> ImportedList? {
         try await songs(title: "Spotify Playlist", pageSize: 100, firstPageMayFail: firstPageMayFail) { offset, limit in
-            let playlist = try await self.query("fetchPlaylist", """
-                {"uri":"spotify:playlist:\(id)","offset":\(offset),"limit":\(limit),\
-                "enableWatchFeedEntrypoint":false,"includeEpisodeContentRatingsV2":false}
-                """)["data", "playlistV2"]
+            // A guest token is only known to take the plain variables.
+            let variables = self.isGuest
+                ? #"{"uri":"spotify:playlist:\#(id)","offset":\#(offset),"limit":\#(limit),"enableWatchFeedEntrypoint":false}"#
+                : """
+                    {"uri":"spotify:playlist:\(id)","offset":\(offset),"limit":\(limit),\
+                    "enableWatchFeedEntrypoint":false,"includeEpisodeContentRatingsV2":false}
+                    """
+            let playlist = try await self.query("fetchPlaylist", variables)["data", "playlistV2"]
             guard playlist["content"].exists else { throw LastWaveError.notFound("Spotify doesn't show this playlist to you.") }
             return (playlist["name"].string, playlist["content"])
         }
@@ -271,7 +275,7 @@ actor SpotifyClient {
         while true {
             var request = request
             request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
-            request.setValue(await clientToken(), forHTTPHeaderField: "Client-Token")
+            if !isGuest { request.setValue(await clientToken(), forHTTPHeaderField: "Client-Token") }
             for (name, value) in ["User-Agent": Self.userAgent, "Accept": "application/json"] where request.value(forHTTPHeaderField: name) == nil {
                 request.setValue(value, forHTTPHeaderField: name)
             }
