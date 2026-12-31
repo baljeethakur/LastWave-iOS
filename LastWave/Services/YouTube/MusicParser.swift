@@ -152,6 +152,34 @@ enum MusicParser {
         return top + Array(songs.prefix(1)) + cardRows + Array(songs.dropFirst()) + others
     }
 
+    /// One page of Videos search: every direct-watch row is a video, creator uploads
+    /// included, in YouTube's order. Chosen from here, an upload is pinned.
+    static func videoPage(_ root: JSONNode) -> (tracks: [Track], continuation: String?) {
+        let keys = [
+            "musicShelfRenderer", "musicShelfContinuation", "musicCarouselShelfRenderer",
+            "appendContinuationItemsAction", "reloadContinuationItemsCommand",
+        ]
+        var shelves = keys.flatMap { root.all($0) }
+        if shelves.isEmpty { shelves = [root] }
+        var tracks: [Track] = []
+        for shelf in shelves {
+            let rows = shelf["contents"].array + shelf["continuationItems"].array
+            for row in rows {
+                guard case .track(var track)? = item(row, labelled: true) else { continue }
+                track.isVideo = true
+                track.startsInVideoMode = true
+                tracks.append(track)
+            }
+        }
+        return (unique(tracks), shelves.reversed().lazy.compactMap(genericContinuation).first)
+    }
+
+    /// A continuation token wherever the shelf keeps it.
+    static func genericContinuation(_ node: JSONNode) -> String? {
+        node.all("continuationCommand").lazy.compactMap { nonBlank($0["token"].string) }.first
+            ?? node.all("nextContinuationData").lazy.compactMap { nonBlank($0["continuation"].string) }.first
+    }
+
     /// A song in a radio or mix queue.
     static func queueTrack(_ element: JSONNode) -> Track? {
         let wrapped = element["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"]

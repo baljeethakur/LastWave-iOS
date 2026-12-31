@@ -27,8 +27,6 @@ final class Navigator {
     var isNowPlayingOpen = false
     /// Songs waiting for the "Add to Playlist" sheet.
     var playlistPicker: PlaylistPicker?
-    /// The song whose video is on screen.
-    var video: Track?
     /// Text in the search field; set it to open Search with results.
     var searchQuery = ""
     /// Opens the page that shares lyrics, for screenshots.

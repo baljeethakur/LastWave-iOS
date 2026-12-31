@@ -33,6 +33,7 @@ struct SettingsView: View {
             }
             ConnectedGroup(title: "Player", footer: "Short loops from Spotify when you're signed in there, otherwise from Apple Music.") {
                 Toggle("Moving Covers", isOn: $settings.showsCanvas).waveToggle()
+                Toggle("Song / Video Switch", isOn: $settings.showSongVideoSwitch).waveToggle()
             }
             ConnectedGroup(title: "Lyrics", footer: LyricsReadingRows.footer) { LyricsReadingRows(settings: settings) }
             ConnectedGroup(title: "Jam", footer: "Listen to the same songs with others at the same time.") {

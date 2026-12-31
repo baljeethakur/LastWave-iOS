@@ -90,7 +90,7 @@ actor InnerTube {
     /// `namesDays` is for pages with titles like "Today": they come in English and by this device's clock.
     func post(
         _ endpoint: String, _ fields: Fields, as client: Client? = nil, session: YouTubeSession? = nil, visitor: String? = nil,
-        namesDays: Bool = false, attempts: Int = 2, timeout: TimeInterval = 15
+        namesDays: Bool = false, attempts: Int = 2, timeout: TimeInterval = 15, query: [String: String] = [:]
     ) async throws -> Data {
         var config = await currentConfig()
         if let visitor { config.visitorData = visitor }
@@ -100,7 +100,7 @@ actor InnerTube {
         while true {
             do {
                 let request = try makeRequest(
-                    endpoint, fields, client, session: session, visitorData: clean ? visitor : config.visitorData, clean: clean, namesDays: namesDays, timeout: timeout
+                    endpoint, fields, client, session: session, visitorData: clean ? visitor : config.visitorData, clean: clean, namesDays: namesDays, timeout: timeout, query: query
                 )
                 let (data, response) = try await transport.data(request)
                 switch response.statusCode {
@@ -171,11 +171,12 @@ actor InnerTube {
 
     private func makeRequest(
         _ endpoint: String, _ fields: Fields, _ client: Client, session: YouTubeSession? = nil,
-        visitorData: String?, clean: Bool, namesDays: Bool = false, timeout: TimeInterval
+        visitorData: String?, clean: Bool, namesDays: Bool = false, timeout: TimeInterval, query: [String: String] = [:]
     ) throws -> URLRequest {
-        guard let url = URL(string: "\(client.origin)/youtubei/v1/\(endpoint)?key=\(client.key)&prettyPrint=false") else {
-            throw URLError(.badURL)
-        }
+        var components = URLComponents(string: "\(client.origin)/youtubei/v1/\(endpoint)")
+        components?.queryItems = [URLQueryItem(name: "key", value: client.key), URLQueryItem(name: "prettyPrint", value: "false")]
+            + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = components?.url else { throw URLError(.badURL) }
         let (deviceLanguage, region) = clean ? ("en", "US") : Self.languageAndRegion(for: .current)
         var context: [String: String] = client.device
         let language = namesDays ? "en" : deviceLanguage

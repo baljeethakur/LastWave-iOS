@@ -11,6 +11,8 @@ actor YouTubeStreamResolver: StreamResolving {
     private struct Key: Hashable {
         var id: String
         var isSmall: Bool
+        /// A pinned upload never shares a cache entry, or a rematch, with the song.
+        var isPinned = false
     }
 
     private struct Found: Sendable {
@@ -59,10 +61,10 @@ actor YouTubeStreamResolver: StreamResolving {
 
     func stream(for track: Track, quality: AudioQuality, fresh: Bool) async throws -> AudioStream {
         guard Self.isVideoID(track.id) else { throw LastWaveError.unplayable("This song is not on YouTube.") }
-        let key = Key(id: track.id, isSmall: quality == .low)
+        let key = Key(id: track.id, isSmall: quality == .low, isPinned: track.startsInVideoMode)
         if fresh {
             cooling = cooling.filter { $0.value > now() }
-            for key in [Key(id: track.id, isSmall: true), Key(id: track.id, isSmall: false)] {
+            for key in [true, false].flatMap({ small in [false, true].map { Key(id: track.id, isSmall: small, isPinned: $0) } }) {
                 if let failed = cache.removeValue(forKey: key) {
                     // The same client's AAC may well play.
                     if failed.stream.quality.codec != .opus || !withoutOpus.insert(track.id).inserted {
@@ -97,7 +99,7 @@ actor YouTubeStreamResolver: StreamResolving {
             return try await askClients(for: key)
         } catch let failure as LastWaveError {
             // Songs that were released again get a new ID, which YouTube Music can look up from the old one.
-            guard let id = await replacement(for: key.id),
+            guard !key.isPinned, let id = await replacement(for: key.id),
                   let found = try? await askClients(for: Key(id: id, isSmall: key.isSmall)) else { throw failure }
             return found
         }

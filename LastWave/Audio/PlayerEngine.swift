@@ -342,7 +342,7 @@ final class PlayerEngine: PlayerControlling {
 
     private func prepare(_ entry: QueueEntry, fresh: Bool, fromBackup: Bool = false) async throws -> PreparedSong {
         let resolver = fromBackup ? backup ?? self.resolver : self.resolver
-        if !fresh, let local = downloads.localStream(for: entry.track.id) {
+        if !fresh, !entry.track.startsInVideoMode, let local = downloads.localStream(for: entry.track.id) {
             return await PreparedSong(entry, stream: local, isFresh: false)
         }
         let quality = network.currentPath.usesInterfaceType(.cellular) ? settings.cellularQuality : settings.wifiQuality
@@ -426,7 +426,8 @@ final class PlayerEngine: PlayerControlling {
 
     private func mixes(into next: QueueEntry?) -> Bool {
         guard let next, let current = list.current, settings.transition != .gapless, next.id != current.id,
-              current.track.podcast == nil, next.track.podcast == nil else { return false }
+              current.track.podcast == nil, next.track.podcast == nil,
+              !current.track.startsInVideoMode, !next.track.startsInVideoMode else { return false }
         // Albums played in order keep the joins their artists gave them.
         let album = current.track.album?.id
         return list.isShuffled || album == nil || album != next.track.album?.id

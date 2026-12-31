@@ -17,7 +17,10 @@ struct Artwork: View {
     @State private var loaded: UIImage?
 
     private var pixelSide: CGFloat { side ?? 420 }
-    private var shownURL: URL? { services?.covers.square(for: url, of: track?.id) ?? url }
+    private var shownURL: URL? {
+        // A pinned video keeps its own frame; no square cover stands in for it.
+        track?.startsInVideoMode == true ? url : services?.covers.square(for: url, of: track?.id) ?? url
+    }
     /// The previous cover stays up until the next one is ready.
     private var image: UIImage? { shownURL.flatMap { ArtworkLoader.shared.cached($0, side: pixelSide) } ?? loaded }
 
@@ -28,7 +31,7 @@ struct Artwork: View {
             .clipShape(shape)
             .overlay { if hasCorners { shape.stroke(.primary.opacity(0.08), lineWidth: 0.5) } }
             .accessibilityHidden(true)
-            .task(id: track?.id) { if let track { await services?.covers.lookUp(track) } }
+            .task(id: track?.id) { if let track, !track.startsInVideoMode { await services?.covers.lookUp(track) } }
             .task(id: shownURL) {
                 guard let url = shownURL, url.scheme != "demo" else { return loaded = nil }
                 let image = await ArtworkLoader.shared.image(for: url, side: pixelSide)

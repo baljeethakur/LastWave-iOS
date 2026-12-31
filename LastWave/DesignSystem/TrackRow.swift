@@ -150,7 +150,13 @@ struct TrackMenu: View {
                     navigator.open(.artist(ArtistSummary(id: id, name: artist.name)))
                 }
             }
-            Button("Watch Video", systemImage: "play.rectangle") { navigator.video = track }
+            Button("Watch Video", systemImage: "play.rectangle") {
+                var pinned = track
+                pinned.isVideo = true
+                pinned.startsInVideoMode = true
+                services.player.play([pinned], startingAt: 0)
+                navigator.isNowPlayingOpen = true
+            }
             if let link = URL(string: "https://music.youtube.com/watch?v=\(track.id)") {
                 ShareLink(item: link)
             }

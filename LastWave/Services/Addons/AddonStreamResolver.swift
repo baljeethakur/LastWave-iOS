@@ -15,6 +15,8 @@ struct AddonStreamResolver: StreamResolving {
     }
 
     func stream(for track: Track, quality: AudioQuality, fresh: Bool) async throws -> AudioStream {
+        // A pinned upload is that upload, never a lossless stand-in.
+        guard !track.startsInVideoMode else { throw LastWaveError.unplayable("A chosen video plays as itself.") }
         let song = SongIdentity(track)
         let sources = await store.sources()
         if track.podcast == nil, !sources.isEmpty, !song.title.isEmpty, !song.artist.isEmpty {

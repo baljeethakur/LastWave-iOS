@@ -74,7 +74,6 @@ private extension View {
             PlaylistPickerView(tracks: picker.tracks)
                 .presentationDetents([.medium, .large])
         }
-        .fullScreenCover(item: Binding { isActive ? navigator.video : nil } set: { navigator.video = $0 }) { VideoScreen(track: $0) }
     }
 }
 

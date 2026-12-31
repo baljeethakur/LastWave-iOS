@@ -41,9 +41,10 @@ struct YouTubeCatalog: MusicCatalog {
 
     // MARK: Search
 
-    func search(_ query: String, scope: SearchScope) async throws -> SearchResults {
+    func search(_ query: String, scope: SearchScope, continuation: String?) async throws -> SearchResults {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return SearchResults() }
+        if scope == .videos { return try await videoPage(query, continuation: continuation) }
         var fields: InnerTube.Fields = ["query": query]
         if let filter = Self.filter(scope) { fields["params"] = filter }
         // The Songs filter misses video-only releases; unfiltered search runs beside
@@ -86,6 +87,25 @@ struct YouTubeCatalog: MusicCatalog {
             topResults.cancel()
             if let extra, let extra { results.tracks = MusicParser.mergeTopResults(songs: results.tracks, root: extra) }
         }
+        return results
+    }
+
+    /// Videos, a page at a time. Later pages carry the token in the address and
+    /// neither query nor filter in the body, as YouTube Music's own paging does.
+    private func videoPage(_ query: String, continuation: String?) async throws -> SearchResults {
+        let root: JSONNode
+        if let continuation {
+            root = try await post(
+                "search", [:], query: ["continuation": continuation, "ctoken": continuation]
+            )
+        } else {
+            root = try await post("search", ["query": query, "params": Self.filter(.videos) ?? ""])
+        }
+        guard !root["error"].exists else { throw LastWaveError.badResponse("Could not load videos.") }
+        let page = MusicParser.videoPage(root)
+        var results = SearchResults()
+        results.videos = page.tracks
+        results.continuation = page.continuation
         return results
     }
 
@@ -284,8 +304,13 @@ struct YouTubeCatalog: MusicCatalog {
 
     // MARK: Requests
 
-    func post(_ endpoint: String, _ fields: InnerTube.Fields, namesDays: Bool = false, attempts: Int = 2) async throws -> JSONNode {
-        JSONNode(try await tube.post(endpoint, fields, session: session, namesDays: namesDays, attempts: attempts))
+    func post(
+        _ endpoint: String, _ fields: InnerTube.Fields, namesDays: Bool = false, attempts: Int = 2,
+        query: [String: String] = [:]
+    ) async throws -> JSONNode {
+        JSONNode(try await tube.post(
+            endpoint, fields, session: session, namesDays: namesDays, attempts: attempts, query: query
+        ))
     }
 
     func browse(_ id: String, params: String? = nil, namesDays: Bool = false) async throws -> JSONNode {

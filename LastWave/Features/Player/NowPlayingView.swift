@@ -12,6 +12,7 @@ struct NowPlayingView: View {
     @State private var canvas: CanvasLoop?
     /// The loop shows its first picture.
     @State private var isCanvasReady = false
+    @State private var songVideo = SongVideoModel()
 
     /// Room the controls need under a cover as wide as the screen; with less, the cover becomes a card.
     private static let controlsHeight: CGFloat = 330
@@ -56,6 +57,12 @@ struct NowPlayingView: View {
                 .ignoresSafeArea()
                 .animation(.smooth(duration: 0.8), value: palette)
         }
+        .task(id: services.player.currentEntry?.id) {
+            songVideo.follow(services.player.currentEntry)
+            if let entry = services.player.currentEntry {
+                await songVideo.loadIfNeeded(for: entry, provider: services.videos)
+            }
+        }
         .task(id: canvasKey(for: track)) {
             canvas = nil
             isCanvasReady = false
@@ -67,6 +74,24 @@ struct NowPlayingView: View {
         .accessibilityAction(.escape) { navigator.isNowPlayingOpen = false }
         .onChange(of: track == nil) { _, isEmpty in
             if isEmpty { navigator.isNowPlayingOpen = false }
+        }
+    }
+
+    /// Song or Video, unless this entry is a pinned upload or has no video.
+    @ViewBuilder
+    private func songVideoSwitch(for track: Track) -> some View {
+        if services.settings.showSongVideoSwitch, !track.startsInVideoMode, track.podcast == nil,
+           let entry = services.player.currentEntry, songVideo.unavailableEntryID != entry.id {
+            HStack(spacing: 4) {
+                ForEach([SongVideoModel.Mode.song, .video], id: \.self) { mode in
+                    Button(mode == .song ? "Song" : "Video") {
+                        Task { await songVideo.choose(mode, for: entry, provider: services.videos) }
+                    }
+                    .buttonStyle(ChipStyle(isOn: songVideo.mode == mode))
+                    .accessibilityAddTraits(songVideo.mode == mode ? [.isSelected] : [])
+                }
+            }
+            .padding(.top, 12)
         }
     }
 
@@ -110,13 +135,20 @@ struct NowPlayingView: View {
         return VStack(spacing: 0) {
             layout {
                 Cover(url: track.artworkURL, isCompact: isCompact, bleed: bleed) {
-                    if canvas?.isTall == false, !isCompact { canvasView }
+                    if songVideo.mode == .video, let video = songVideo.video, !isCompact {
+                        SyncedVideoView(
+                            video: video, isPlaying: services.player.isPlaying && scenePhase == .active,
+                            rate: services.player.rate, position: services.player.livePosition(at: .now)
+                        )
+                        .id(video)
+                    } else if canvas?.isTall == false, !isCompact { canvasView }
                 }
                 .opacity(hidesCover ? 0 : 1)
                 TrackHeading(track: track, isCompact: isCompact)
             }
             .padding(.horizontal, Metrics.margin)
             .layoutPriority(1)
+            if !isCompact { songVideoSwitch(for: track) }
             if let panel {
                 PlayerPanel(panel: panel, track: track)
                     .frame(maxHeight: .infinity)

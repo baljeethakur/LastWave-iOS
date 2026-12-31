@@ -11,6 +11,10 @@ final class SearchModel {
     private(set) var suggestions: [String] = []
     private(set) var results: [SearchScope: SearchResults] = [:]
     private(set) var failure: String?
+    /// A later page failed; the results already shown stay.
+    private(set) var loadMoreFailed = false
+    @ObservationIgnored private var usedTokens: Set<String> = []
+    private(set) var isLoadingMore = false
 
     @ObservationIgnored private let catalog: any MusicCatalog
     @ObservationIgnored private let debounce: Duration
@@ -46,7 +50,33 @@ final class SearchModel {
         submitted = text
         suggestions = []
         results = [:]
+        usedTokens = []
+        loadMoreFailed = false
         select(.all)
+    }
+
+    /// The next page of Videos, appended without repeats. A token YouTube sends
+    /// twice ends the paging instead of looping.
+    func loadMore() {
+        guard scope == .videos, let query = submitted,
+              let token = results[.videos]?.continuation, !usedTokens.contains(token),
+              !isLoadingMore else { return }
+        loadMoreFailed = false
+        isLoadingMore = true
+        request = Task {
+            defer { isLoadingMore = false }
+            do {
+                let page = try await catalog.search(query, scope: .videos, continuation: token)
+                guard !Task.isCancelled, submitted == query, var found = results[.videos] else { return }
+                usedTokens.insert(token)
+                let known = Set(found.videos.map(\.id))
+                found.videos += page.videos.filter { !known.contains($0.id) }
+                found.continuation = page.continuation.flatMap { usedTokens.contains($0) ? nil : $0 }
+                results[.videos] = found
+            } catch {
+                if !Task.isCancelled { loadMoreFailed = true }
+            }
+        }
     }
 
     func select(_ scope: SearchScope) {

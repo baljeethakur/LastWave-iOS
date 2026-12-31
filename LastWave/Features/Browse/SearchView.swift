@@ -235,7 +235,7 @@ private struct SearchResultsView: View {
             let items = found.items(in: model.scope)
             if model.scope == .all, !found.isEmpty {
                 overview(found)
-            } else if items.isEmpty {
+            } else if items.isEmpty, found.continuation == nil {
                 ContentUnavailableView.search(text: query)
             } else {
                 list(items)
@@ -301,9 +301,22 @@ private struct SearchResultsView: View {
     }
 
     private func list(_ items: [CatalogItem]) -> some View {
-        List(Array(items.enumerated()), id: \.element.id) { index, item in
-            let row = ItemRow(item: item) { open(item) }.tintedListRow(index: index, count: items.count)
-            if case .track(let track) = item { row.queueSwipe(track, player: services.player) } else { row }
+        List {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let row = ItemRow(item: item) { open(item) }.tintedListRow(index: index, count: items.count)
+                if case .track(let track) = item { row.queueSwipe(track, player: services.player) } else { row }
+            }
+            if model.scope == .videos, let token = model.results[.videos]?.continuation {
+                Group {
+                    if model.loadMoreFailed {
+                        Button("Could not load videos. Try Again") { model.loadMore() }
+                    } else {
+                        ProgressView().task(id: token) { model.loadMore() }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .listRowSeparator(.hidden)
+            }
         }
         .listStyle(.plain)
         .listRowSpacing(Metrics.connectedGap)
@@ -315,6 +328,7 @@ private struct SearchResultsView: View {
     private func open(_ item: CatalogItem) {
         if case .track(let track) = item {
             services.player.play([track], startingAt: 0)
+            if track.startsInVideoMode { navigator.isNowPlayingOpen = true }
         } else if let route = item.route {
             navigator.open(route)
         }
