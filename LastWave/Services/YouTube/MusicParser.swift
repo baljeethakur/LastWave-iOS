@@ -106,6 +106,52 @@ enum MusicParser {
         return entity(endpoint["browseEndpoint"], title: title, byline: byline, labelled: true, thumbnail: card["thumbnail"], isExplicit: isExplicit)
     }
 
+    /// Official releases the Songs filter lacks, merged in from unfiltered search:
+    /// the top result leads, card rows follow the first song, the rest trail.
+    /// The same song credited two ways, or as its video twin, appears once;
+    /// language dubs each appear.
+    static func mergeTopResults(songs: [Track], root: JSONNode) -> [Track] {
+        let official: Set<String> = [
+            "MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC",
+        ]
+        func isOfficial(_ element: JSONNode) -> Bool {
+            element.all("musicVideoType").contains { $0.string.map(official.contains) ?? false }
+        }
+        func songKey(_ track: Track) -> String {
+            let artist = SongMatcher.tokens(track.artistLine).sorted().joined(separator: " ")
+            let takes = SongMatcher.takes(track.title).sorted().joined(separator: " ")
+            let languages = SongMatcher.namedLanguages(in: track.title).sorted().joined(separator: " ")
+            return "\(SongMatcher.normalize(SongMatcher.baseTitle(track.title)))|\(artist)|\(takes)|\(languages)"
+        }
+        let sections = root["contents", "tabbedSearchResultsRenderer", "tabs"].array.first?[
+            "tabRenderer", "content", "sectionListRenderer", "contents"
+        ].array ?? []
+        var seenIDs = Set(songs.map(\.id)), seenKeys = Set(songs.map(songKey))
+        func missing(_ tracks: [Track]) -> [Track] {
+            tracks.filter { seenIDs.insert($0.id).inserted && seenKeys.insert(songKey($0)).inserted }
+        }
+        var top: [Track] = [], cardRows: [Track] = [], others: [Track] = []
+        for section in sections {
+            let card = section["musicCardShelfRenderer"]
+            if card.exists {
+                if top.isEmpty, case .track(let track)? = topResult(card), isOfficial(card["title"]) {
+                    top = missing([track])
+                }
+                cardRows += missing(card["contents"].array.filter(isOfficial).compactMap {
+                    guard case .track(let track)? = item($0, labelled: true) else { return nil }
+                    return track
+                })
+            } else {
+                let rows = section["itemSectionRenderer", "contents"].array + section["musicShelfRenderer", "contents"].array
+                others += missing(rows.filter(isOfficial).compactMap {
+                    guard case .track(let track)? = item($0, labelled: true) else { return nil }
+                    return track
+                })
+            }
+        }
+        return top + Array(songs.prefix(1)) + cardRows + Array(songs.dropFirst()) + others
+    }
+
     /// A song in a radio or mix queue.
     static func queueTrack(_ element: JSONNode) -> Track? {
         let wrapped = element["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"]

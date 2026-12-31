@@ -46,7 +46,16 @@ struct YouTubeCatalog: MusicCatalog {
         guard !query.isEmpty else { return SearchResults() }
         var fields: InnerTube.Fields = ["query": query]
         if let filter = Self.filter(scope) { fields["params"] = filter }
-        let root = try await post("search", fields)
+        // The Songs filter misses video-only releases; unfiltered search runs beside
+        // it and gets a short grace period to answer before songs go out alone.
+        let topResults = scope == .songs ? Task { try? await post("search", ["query": query]) } : nil
+        let root: JSONNode
+        do {
+            root = try await post("search", fields)
+        } catch {
+            topResults?.cancel()
+            throw error
+        }
         let sections = root["contents", "tabbedSearchResultsRenderer", "tabs"].array.first?["tabRenderer", "content", "sectionListRenderer", "contents"].array ?? []
 
         var results = SearchResults()
@@ -65,12 +74,17 @@ struct YouTubeCatalog: MusicCatalog {
         }
         for item in MusicParser.unique(items) {
             switch item {
-            case .track(let track) where track.isVideo: results.videos.append(track)
+            case .track(let track) where track.isVideo && scope != .songs: results.videos.append(track)
             case .track(let track): results.tracks.append(track)
             case .album(let album): results.albums.append(album)
             case .artist(let artist): results.artists.append(artist)
             case .playlist(let playlist): results.playlists.append(playlist)
             }
+        }
+        if let topResults {
+            let extra = try? await ServiceHTTP.withDeadline(.seconds(2.5)) { await topResults.value }
+            topResults.cancel()
+            if let extra, let extra { results.tracks = MusicParser.mergeTopResults(songs: results.tracks, root: extra) }
         }
         return results
     }
