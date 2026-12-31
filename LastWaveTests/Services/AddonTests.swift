@@ -61,6 +61,9 @@ struct AddonProtocolTests {
         #expect(AddonManifest.word(for: .lossless, in: ["mp3", "flac"]) == "flac")
         #expect(AddonManifest.word(for: .hiRes, in: ["LOSSLESS", "HIGH"]) == "LOSSLESS")
         #expect(AddonManifest.word(for: .high, in: ["LOSSLESS"]) == nil)
+        // An addon with no Atmos word is asked for hi-res, then lossless, never its default.
+        #expect(AddonManifest.word(for: .atmos, in: ["HIGH", "LOSSLESS", "HI_RES_LOSSLESS"]) == "HI_RES_LOSSLESS")
+        #expect(AddonManifest.word(for: .atmos, in: ["HIGH", "DOLBY_ATMOS"]) == "DOLBY_ATMOS")
         let plain = AddonManifest.query(for: .lossless, atmos: true, manifest: nil)
         #expect(Dictionary(plain) { $1 } == ["quality": "lossless", "atmos": "auto"])
     }
@@ -276,6 +279,30 @@ struct AddonStreamResolverTests {
             #expect(try await resolver.stream(for: wanted, quality: .hiRes, fresh: false).quality.bitDepth == expected)
             #expect(server.requests(to: "/stream").count == 1)
         }
+    }
+
+    @Test func aDolbyRequestAnsweredWithAACGetsTheLosslessStream() async throws {
+        let calls = Mutex(0)
+        let aac = #"{"url":"https://cdn.example/track.m4a","codec":"mp4a.40.2","atmos":true,"bitrate":256000}"#
+        let (resolver, _) = try await makeResolver { _, path in
+            guard path == "/search" else {
+                let count = calls.withLock { $0 += 1; return $0 }
+                return .init(body: count == 1 ? aac : Self.flac)
+            }
+            return Self.hits(Self.hit)
+        }
+        let stream = try await resolver.stream(for: wanted, quality: .atmos, fresh: false)
+        #expect(stream.quality.codec == .flac)
+        #expect(!stream.quality.isAtmos)
+    }
+
+    @Test func aDolbyRequestWithOnlyAACIsLabelledAAC() async throws {
+        let aac = #"{"url":"https://cdn.example/track.m4a","codec":"mp4a.40.2","atmos":true,"bitrate":256000}"#
+        let (resolver, _) = try await makeResolver { _, path in path == "/search" ? Self.hits(Self.hit) : .init(body: aac) }
+        let stream = try await resolver.stream(for: wanted, quality: .atmos, fresh: false)
+        #expect(stream.quality.codec == .aac)
+        #expect(!stream.quality.isAtmos)
+        #expect(stream.quality.badge == "AAC")
     }
 
     @Test func aDataSaverRequestIsNeverAnsweredWithABigFile() async throws {

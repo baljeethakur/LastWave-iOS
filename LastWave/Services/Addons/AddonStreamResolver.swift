@@ -158,7 +158,10 @@ private struct AddonSearch: Sendable {
 
         let codec = Self.codec(of: answer, at: address, tier: tier)
         let path = address?.path.lowercased() ?? ""
-        let isAtmos = answer.isAtmos || codec == .eac3 || ["atmos", "eac3", "ec-3"].contains { path.contains($0) }
+        // A named stereo codec is the truth about these bytes; the Atmos flag often
+        // describes the song, not this answer, so it only counts when nothing is named.
+        let named = Self.namedCodec(of: answer, at: address)
+        let isAtmos = named == .eac3 || (named == nil && (answer.isAtmos || ["atmos", "eac3", "ec-3"].contains { path.contains($0) }))
         // A stereo request must never come home as Dolby.
         if isAtmos, quality != .atmos || tier != .atmos { return nil }
 
@@ -193,14 +196,21 @@ private struct AddonSearch: Sendable {
     }
 
     private static func codec(of answer: AddonAnswer, at url: URL?, tier: AudioQuality) -> StreamQuality.Codec {
+        // The protocol's default codec.
+        namedCodec(of: answer, at: url) ?? (tier == .lossless || tier == .hiRes ? .flac : .unknown)
+    }
+
+    /// The codec the answer itself names, if any.
+    private static func namedCodec(of answer: AddonAnswer, at url: URL?) -> StreamQuality.Codec? {
         let names: [(String, StreamQuality.Codec)] = [
-            ("flac", .flac), ("alac", .alac), ("ec-3", .eac3), ("ec3", .eac3), ("eac3", .eac3), ("atmos", .eac3), ("dolby", .eac3),
+            ("flac", .flac), ("alac", .alac), ("ec-3", .eac3), ("ec3", .eac3), ("eac3", .eac3),
+            ("ac-4", .eac3), ("ac4", .eac3), ("atmos", .eac3),
+            ("ac-3", .ac3), ("ac3", .ac3),
             ("mp4a", .aac), ("aac", .aac), ("mp3", .mp3), ("opus", .opus),
         ]
         for text in [answer.codec, url?.pathExtension.lowercased() ?? "", answer.format] {
             if let known = names.first(where: { text.contains($0.0) }) { return known.1 }
         }
-        // The protocol's default codec.
-        return tier == .lossless || tier == .hiRes ? .flac : .unknown
+        return nil
     }
 }

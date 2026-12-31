@@ -46,7 +46,7 @@ enum AudioQuality: String, CaseIterable, Codable, Identifiable, Sendable {
 
 struct StreamQuality: Codable, Hashable, Sendable {
     enum Codec: String, Codable, Sendable {
-        case aac, alac, flac, eac3, mp3, opus, unknown
+        case aac, alac, flac, eac3, ac3, mp3, opus, unknown
     }
 
     var codec: Codec
@@ -61,13 +61,14 @@ struct StreamQuality: Codable, Hashable, Sendable {
     /// Short badge text, for example "Hi-Res Lossless".
     var badge: String {
         if isAtmos { return "Dolby Atmos" }
+        if codec == .ac3 { return "Dolby" }
         if isLossless { return (bitDepth ?? 16) > 16 || (sampleRate ?? 0) > 48_000 ? "Hi-Res Lossless" : "Lossless" }
         return codec == .unknown ? "Audio" : codec.rawValue.uppercased()
     }
 
     /// For example "FLAC · 24-bit · 96 kHz".
     var detail: String {
-        var parts = [codec == .unknown ? "Audio" : codec.rawValue.uppercased()]
+        var parts = [codec == .unknown ? "Audio" : codec == .ac3 ? "Dolby" : codec.rawValue.uppercased()]
         if let bitDepth { parts.append("\(bitDepth)-bit") }
         if let sampleRate { parts.append("\((sampleRate / 1000).formatted(.number.precision(.fractionLength(0...1)))) kHz") }
         if !isLossless, let bitrate { parts.append("\(bitrate / 1000) kbps") }

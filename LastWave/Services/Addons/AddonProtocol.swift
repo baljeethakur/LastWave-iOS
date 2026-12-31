@@ -45,7 +45,8 @@ struct AddonManifest: Sendable {
         let tiers: [AudioQuality] = switch quality {
         case .hiRes: [.hiRes, .lossless]
         case .lossless: [.lossless, .hiRes]
-        case .low, .high, .atmos: [quality]
+        case .atmos: [.atmos, .hiRes, .lossless]
+        case .low, .high: [quality]
         }
         for word in tiers.flatMap({ words[$0] ?? [] }) {
             if let option = options.first(where: { $0.lowercased().filter { $0.isLetter || $0.isNumber } == word }) {
