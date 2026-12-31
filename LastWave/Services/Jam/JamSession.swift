@@ -221,6 +221,8 @@ final class JamSession: JamProviding {
         if queue != sentQueue {
             sentQueue = queue
             send("queue_update", ["queue": queue.map(Self.fields)])
+            // The server tells everyone but the sender, so the host mirrors its own queue.
+            edit { $0.upNext = queue }
         }
     }
 

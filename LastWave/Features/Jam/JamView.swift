@@ -102,7 +102,7 @@ private struct JamRoomView: View {
                 }
             }
         }
-        if !room.isMainHost, !room.upNext.isEmpty {
+        if !room.upNext.isEmpty {
             ConnectedGroup(title: "Up Next") {
                 ForEach(Array(room.upNext.enumerated()), id: \.offset) { _, song in
                     VStack(alignment: .leading, spacing: 2) {

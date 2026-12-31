@@ -117,6 +117,8 @@ struct JamTests {
         #expect(action["track", "title"].string == player.current?.title)
         #expect(action["position_ms"].int == 14_200)
         #expect(room.messages("queue_update").first?["queue"].array.count == 5)
+        // The host hears no queue_updated back, so its own Up Next is mirrored locally.
+        #expect(session.room?.upNext.map(\.title) == player.queue.dropFirst().prefix(5).map(\.track.title))
         #expect(player.allowsAutoplay)
         session.leave()
     }
