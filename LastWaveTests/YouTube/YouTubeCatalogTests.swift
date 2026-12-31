@@ -2,6 +2,40 @@ import Foundation
 import Testing
 @testable import LastWave
 
+struct MusicParserTests {
+    @Test func blankVideoIDsAreNotSongs() {
+        func row(_ playlistID: String, _ watchID: String) -> JSONNode {
+            JSONNode(Data(#"""
+                {"musicResponsiveListItemRenderer":{"flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"}]}}}],
+                "playlistItemData":{"videoId":"\#(playlistID)"},
+                "navigationEndpoint":{"watchEndpoint":{"videoId":"\#(watchID)"}}}}
+                """#.utf8))
+        }
+        // A blank ID in one place does not hide a real one in another.
+        guard case .track(let song)? = MusicParser.item(row("", "real-id")) else { Issue.record("not a song"); return }
+        #expect(song.id == "real-id")
+        #expect(MusicParser.item(row("", "  ")) == nil)
+        #expect(MusicParser.item(row(" ", "")) == nil)
+
+        let card = JSONNode(Data(#"""
+            {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Song"}]},
+            "navigationEndpoint":{"watchEndpoint":{"videoId":""}}}}
+            """#.utf8))
+        #expect(MusicParser.item(card) == nil)
+
+        let queue = JSONNode(Data(#"""
+            {"playlistPanelVideoRenderer":{"videoId":"","title":{"runs":[{"text":"Song"}]},
+            "navigationEndpoint":{"watchEndpoint":{"videoId":"queue-id"}}}}
+            """#.utf8))
+        #expect(MusicParser.queueTrack(queue)?.id == "queue-id")
+        let blankQueue = JSONNode(Data(#"""
+            {"playlistPanelVideoRenderer":{"videoId":" ","title":{"runs":[{"text":"Song"}]}}}
+            """#.utf8))
+        #expect(MusicParser.queueTrack(blankQueue) == nil)
+    }
+}
+
 struct YouTubeCatalogTests {
     private let daftPunk = ArtistRef(id: "UCRr1xG_2WIDs18a6cIiCxeA", name: "Daft Punk")
 

@@ -63,7 +63,8 @@ enum MusicParser {
             row["navigationEndpoint", "watchEndpoint"],
             row["overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "watchEndpoint"],
         ]
-        guard let id = row["playlistItemData", "videoId"].string ?? watches.compactMap({ $0["videoId"].string }).first else { return nil }
+        let candidates = [row["playlistItemData", "videoId"].string] + watches.map { $0["videoId"].string }
+        guard let id = candidates.lazy.compactMap(nonBlank).first else { return nil }
         let details = columns.dropFirst().flatMap(runs)
         let fixed = row["fixedColumns"].array.flatMap { runs($0["musicResponsiveListItemFixedColumnRenderer", "text"]) }
         return track(
@@ -77,7 +78,7 @@ enum MusicParser {
         let byline = runs(card["subtitle"])
         let isExplicit = hasExplicitBadge(card["subtitleBadges"])
         let watch = card["navigationEndpoint", "watchEndpoint"]
-        if let id = watch["videoId"].string {
+        if let id = nonBlank(watch["videoId"].string) {
             return track(
                 id: id, title: title, byline: byline, details: byline, labelled: segments(byline).count > 2,
                 type: videoType(watch), thumbnail: card["thumbnailRenderer"], isExplicit: isExplicit
@@ -96,7 +97,7 @@ enum MusicParser {
         let endpoint = card["title", "runs"].array.first?["navigationEndpoint"] ?? card["onTap"]
         let watch = endpoint["watchEndpoint"]
         let isExplicit = hasExplicitBadge(card["subtitleBadges"])
-        if let id = watch["videoId"].string {
+        if let id = nonBlank(watch["videoId"].string) {
             return track(
                 id: id, title: title, byline: byline, details: byline, labelled: true,
                 type: videoType(watch), thumbnail: card["thumbnail"], isExplicit: isExplicit
@@ -111,7 +112,7 @@ enum MusicParser {
         let row = wrapped.exists ? wrapped : element["playlistPanelVideoRenderer"]
         let watch = row["navigationEndpoint", "watchEndpoint"]
         guard !row["unplayableText"].exists, let title = text(row["title"]),
-              let id = row["videoId"].string ?? watch["videoId"].string else { return nil }
+              let id = [row["videoId"].string, watch["videoId"].string].lazy.compactMap(nonBlank).first else { return nil }
         let byline = runs(row["longBylineText"])
         return track(
             id: id, title: title, byline: byline, details: byline + runs(row["lengthText"]), labelled: false,
@@ -122,7 +123,7 @@ enum MusicParser {
     private static func entity(
         _ browse: JSONNode, title: String, byline: [Run], labelled: Bool, thumbnail: JSONNode, isExplicit: Bool
     ) -> CatalogItem? {
-        guard let id = browse["browseId"].string else { return nil }
+        guard let id = nonBlank(browse["browseId"].string) else { return nil }
         let page = browse["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string
         let subtitle = byline.map(\.text).joined()
         let artwork = artworkURL(thumbnail)
@@ -137,6 +138,7 @@ enum MusicParser {
             return .artist(ArtistSummary(id: id, name: title, subtitle: segments(byline).last, artworkURL: artwork))
         case "MUSIC_PAGE_TYPE_PLAYLIST":
             let id = id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+            guard !id.isEmpty else { return nil }
             return .playlist(PlaylistSummary(id: id, title: title, subtitle: subtitle.isEmpty ? nil : subtitle, artworkURL: artwork))
         default:
             return nil
@@ -147,7 +149,8 @@ enum MusicParser {
         id: String, title: String, byline: [Run], details: [Run], labelled: Bool,
         type: String?, thumbnail: JSONNode, isExplicit: Bool
     ) -> Track? {
-        guard type != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" else { return nil }
+        // A blank video ID is no song at all; it would only fail when played.
+        guard let id = nonBlank(id), type != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" else { return nil }
         let isVideo = type != nil && type != "MUSIC_VIDEO_TYPE_ATV"
         return Track(
             id: id,
@@ -159,6 +162,11 @@ enum MusicParser {
             isExplicit: isExplicit,
             isVideo: isVideo
         )
+    }
+
+    private static func nonBlank(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func videoType(_ watch: JSONNode) -> String? {

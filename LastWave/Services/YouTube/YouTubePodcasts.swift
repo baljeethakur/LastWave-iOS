@@ -104,7 +104,8 @@ enum PodcastParser {
     private static func episode(
         id: String?, title: JSONNode, podcast: PodcastRef?, byline: [MusicParser.Run], length: String?, thumbnail: JSONNode, about: String?
     ) -> PodcastEpisode? {
-        guard let id, let title = MusicParser.text(title) else { return nil }
+        guard let id = id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+              let title = MusicParser.text(title) else { return nil }
         let podcast = podcast ?? PodcastRef(title: "Podcast")
         let track = Track(
             id: id, title: title, artists: [ArtistRef(name: podcast.title)], duration: length.flatMap(duration),
