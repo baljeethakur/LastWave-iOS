@@ -125,6 +125,25 @@ struct SongMatcherTests {
         #expect(SongMatcher.isSameArtist("A. R. Rahman", "AR Rahman"))
         #expect(SongMatcher.isSameArtist("The Weeknd, Ariana Grande", "Ariana Grande"))
         #expect(!SongMatcher.isSameArtist("Ann", "Annie"))
+        // A shared surname alone is a different singer; a respelled one is not.
+        #expect(!SongMatcher.isSameArtist("Arijit Singh", "Sukhwinder Singh"))
+        #expect(!SongMatcher.isSameArtist("Kumar Sanu", "Kishore Kumar"))
+        #expect(SongMatcher.isSameArtist("Sunidhi Chauhan", "Sunidhi Chouhan"))
+        #expect(SongMatcher.isSameArtist("Arijit Singh", "Arijit"))
+        #expect(SongMatcher.isSameArtist("Pritam, Arijit Singh", "Arijit Singh & Amitabh Bhattacharya"))
+        #expect(SongMatcher.sharesArtist(candidateTitle: "Arijit Singh - Kesariya", candidateArtist: "Label", wantedArtist: "Pritam, Arijit Singh"))
+        #expect(!SongMatcher.sharesArtist(candidateTitle: "Kesariya", candidateArtist: "Sukhwinder Singh", wantedArtist: "Arijit Singh"))
+    }
+
+    @Test func languagesConflictOnlyWhenBothAreSaid() {
+        #expect(SongMatcher.languageConflict("Peelings (Hindi)", "Peelings (Tamil)"))
+        #expect(!SongMatcher.languageConflict("Peelings", "Peelings (Tamil)"))
+        #expect(!SongMatcher.languageConflict("Song (Bangla)", "Song (Bengali)"))
+        #expect(!SongMatcher.languageConflict("Song (Oriya)", "Song (Odia)"))
+        // Devanagari serves several languages; a spelled-out one settles it.
+        #expect(!SongMatcher.languageConflict("झिंगाट", "Zingaat (Marathi)"))
+        #expect(SongMatcher.languageConflict("झिंगाट", "Zingaat (Tamil)"))
+        #expect(SongMatcher.languages(in: "झिंगाट (Marathi)") == ["marathi"])
     }
 
     @Test(arguments: [

@@ -102,7 +102,9 @@ enum SongMatcher {
                 let matching = tracks.filter { !spoken($0).isDisjoint(with: wanted) }
                 if !matching.isEmpty { return matching }
             }
-            return close
+            // A language spelled out in the request, with no candidate in it: the untagged
+            // copy is usually the film's original language, so leave it to YouTube.
+            return namedLanguages(in: "\(song.title) \(song.album)").isEmpty ? close : nil
         }
         if all.reduce(into: Set<String>(), { $0.formUnion(spoken($1)) }).count > 1 { return nil }
         if all.contains(where: { !albumVersions($0.song.album).isDisjoint(with: languages) }) { return nil }
@@ -324,7 +326,58 @@ enum SongMatcher {
             for other in foundNames where name == other || isRun(name, in: other) || isRun(other, in: name) { return true }
         }
         let words = target.split(separator: " ").filter { $0.utf16.count > 1 }
-        return !words.isEmpty && Set(words).isSubset(of: other.split(separator: " "))
+        if !words.isEmpty, Set(words).isSubset(of: other.split(separator: " ")) { return true }
+        return creditsOverlap(wanted, found)
+    }
+
+    /// One whole credited name on both sides, however the rest of the credit is spelled.
+    /// A shared surname alone proves nothing; the same first name with a differently
+    /// spelled surname (Chouhan/Chauhan) does.
+    static func creditsOverlap(_ wanted: String, _ found: String) -> Bool {
+        func names(_ credit: String) -> [[String]] {
+            creditSeparators.split(credit)
+                .map { normalize($0).split(separator: " ").map(String.init).filter { !creditStopWords.contains($0) } }
+                .filter { !$0.isEmpty }
+        }
+        let left = names(wanted), right = names(found)
+        let leftWords = Set(left.flatMap { $0 }), rightWords = Set(right.flatMap { $0 })
+        if left.contains(where: { Set($0).isSubset(of: rightWords) }) { return true }
+        if right.contains(where: { Set($0).isSubset(of: leftWords) }) { return true }
+        return left.contains { one in
+            right.contains { other in
+                one.joined() == other.joined() || (one[0].count >= 3 && one[0] == other[0])
+            }
+        }
+    }
+
+    /// A whole credited name appears across the candidate's artist and title, for
+    /// uploads that credit the label and name the singer in the title.
+    static func sharesArtist(candidateTitle: String, candidateArtist: String, wantedArtist: String) -> Bool {
+        let haystack = tokens("\(candidateArtist) \(candidateTitle)")
+        return creditSeparators.split(wantedArtist).contains { name in
+            let words = Set(normalize(name).split(separator: " ").map(String.init).filter { !creditStopWords.contains($0) })
+            return !words.isEmpty && words.isSubset(of: haystack)
+        }
+    }
+
+    /// Title words with packaging noise removed.
+    static func tokens(_ text: String) -> Set<String> {
+        Set(normalize(text).split(separator: " ").map(String.init).filter { !matchNoiseWords.contains($0) })
+    }
+
+    /// The take a title claims: live, remix, acoustic and their spellings in other languages.
+    static func takes(_ title: String, ignoring: Set<String> = []) -> Set<String> {
+        tokens(title).intersection(takeWords).subtracting(ignoring)
+    }
+
+    /// A title without its packaging: pipe tails and bracketed credits or version labels.
+    static func baseTitle(_ title: String) -> String {
+        var text = title
+        for pattern in [featuringClause, soundtrackClause, versionClause] {
+            text = pattern.replacing(in: text, with: " ")
+        }
+        if let pipe = text.range(of: " | ") ?? text.range(of: " // ") { text = String(text[..<pipe.lowerBound]) }
+        return spaces.replacing(in: text, with: " ").trimmingCharacters(in: .whitespaces)
     }
 
     private static func plainArtist(_ name: String) -> String {
@@ -398,13 +451,34 @@ enum SongMatcher {
         return previous[second.count]
     }
 
-    private static func spokenLanguages(in text: String) -> Set<String> {
-        var found = Set(scripts.filter { $0.0.isFound(in: text) }.map(\.1))
+    /// Languages spelled out in the text.
+    static func namedLanguages(in text: String) -> Set<String> {
+        var found: Set<String> = []
         for word in normalize(text).split(separator: " ").map(String.init) {
             if let name = languageAliases[word] { found.insert(name) } else if languages.contains(word) { found.insert(word) }
         }
         return found
     }
+
+    /// Named languages plus the ones its scripts could be. A script that serves several
+    /// languages (Devanagari, Bengali) names them all, unless a spelled-out language
+    /// already settles which one it is.
+    static func languages(in text: String) -> Set<String> {
+        let named = namedLanguages(in: text)
+        var found = named
+        for (pattern, possible) in scripts where pattern.isFound(in: text) {
+            if named.isDisjoint(with: possible) { found.formUnion(possible) }
+        }
+        return found
+    }
+
+    /// Both sides say a language, and they are not the same one.
+    static func languageConflict(_ wanted: String, _ found: String) -> Bool {
+        let one = languages(in: wanted), other = languages(in: found)
+        return !one.isEmpty && !other.isEmpty && one.isDisjoint(with: other)
+    }
+
+    private static func spokenLanguages(in text: String) -> Set<String> { languages(in: text) }
 
     /// Recordings that are never a stand-in for the original, whatever the credits say.
     private static func kinds(in text: String, artist: String = "") -> Set<String> {
@@ -430,15 +504,40 @@ private extension SongMatcher {
     ]
 
     static let languageAliases = [
-        "panjabi": "punjabi", "bangla": "bengali", "espanol": "spanish", "francais": "french", "deutsch": "german",
+        "panjabi": "punjabi", "bangla": "bengali", "oriya": "odia", "espanol": "spanish", "francais": "french", "deutsch": "german",
         "italiano": "italian", "portugues": "portuguese", "farsi": "persian", "sinhalese": "sinhala", "filipino": "tagalog",
     ]
 
-    static let scripts: [(TextPattern, String)] = ([
-        ("Telugu", "telugu"), ("Tamil", "tamil"), ("Kannada", "kannada"), ("Malayalam", "malayalam"), ("Gurmukhi", "punjabi"),
-        ("Bengali", "bengali"), ("Gujarati", "gujarati"), ("Devanagari", "hindi"), ("Hangul", "korean"),
-        ("Hiragana", "japanese"), ("Katakana", "japanese"),
-    ] as [(String, String)]).map { (TextPattern("\\p{Script=\($0.0)}"), $0.1) }
+    static let scripts: [(TextPattern, Set<String>)] = ([
+        ("Telugu", ["telugu"]), ("Tamil", ["tamil"]), ("Kannada", ["kannada"]), ("Malayalam", ["malayalam"]),
+        ("Gurmukhi", ["punjabi"]), ("Bengali", ["bengali", "assamese"]), ("Gujarati", ["gujarati"]),
+        ("Devanagari", ["hindi", "marathi", "nepali", "sanskrit", "bhojpuri", "haryanvi", "rajasthani"]),
+        ("Hangul", ["korean"]), ("Hiragana", ["japanese"]), ("Katakana", ["japanese"]),
+    ] as [(String, Set<String>)]).map { (TextPattern("\\p{Script=\($0.0)}"), $0.1) }
+
+    static let creditStopWords: Set<String> = ["the", "and", "feat", "ft", "featuring", "with"]
+    static let creditSeparators = TextPattern(
+        #"\s*[,&;/•]\s*|\s+(?:x|feat\.?|ft\.?|featuring|with)\s+"#, ignoringCase: true
+    )
+    static let matchNoiseWords: Set<String> = [
+        "official", "audio", "video", "visualizer", "lyrics", "lyric", "hd", "hq", "4k", "track", "music", "ost",
+        "soundtrack", "lyrical", "full",
+    ]
+    static let takeWords: Set<String> = [
+        "live", "remix", "acoustic", "cover", "karaoke", "instrumental", "unplugged", "concert", "reprise", "remake",
+        "vivo", "acustico", "direct", "acoustique", "akustik", "canli",
+        "ライブ", "カバー", "リミックス", "アコースティック", "カラオケ",
+        "라이브", "커버", "리믹스", "어쿠스틱", "مباشر", "ريمكس",
+        "लाइव", "कवर", "रीमिक्स", "现场", "翻唱", "混音", "лайв", "кавер", "ремикс",
+    ]
+    static let featuringClause = TextPattern(#"[\[(]\s*(?:feat\.?|ft\.?|featuring|with)\b[^\])]*[\])]"#, ignoringCase: true)
+    static let soundtrackClause = TextPattern(
+        #"[\[(][^\])]*(?:soundtrack|\bost\b|motion picture)[^\])]*[\])]"#, ignoringCase: true
+    )
+    static let versionClause = TextPattern(
+        #"[\[(][^\])]*(?:version|remix|live|acoustic|official|audio|video|lyrics?|visualizer|hd|4k)[^\])]*[\])]"#,
+        ignoringCase: true
+    )
 
     static let versionWords: Set<String> = languages.union([
         "remix", "remixes", "rmx", "refix", "flip", "bootleg", "mashup", "medley", "live", "concert", "unplugged", "acoustic",
