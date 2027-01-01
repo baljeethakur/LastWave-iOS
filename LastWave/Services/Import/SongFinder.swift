@@ -86,6 +86,9 @@ struct SongFinder: Sendable {
         let candidates = pool.enumerated().filter { _, track in
             let found = SongIdentity(track)
             if SongMatcher.languageConflict(song.title, "\(found.title) \(found.album)") { return false }
+            // A named dub is never the plain song that was asked for.
+            if SongMatcher.languages(in: song.title).isEmpty,
+               !SongMatcher.namedLanguages(in: "\(found.title) \(found.album)").isEmpty { return false }
             if song.duration > 0, found.duration > 0, abs(song.duration - found.duration) > 30 { return false }
             guard SongMatcher.takes(found.title, ignoring: artistTokens).subtracting(["reprise", "version"]) == wantedTakes else { return false }
             if !SongMatcher.tokens(found.title).isDisjoint(with: wantedTokens) { return true }
