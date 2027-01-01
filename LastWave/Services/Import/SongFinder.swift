@@ -93,8 +93,10 @@ struct SongFinder: Sendable {
                 && SongMatcher.sharesArtist(candidateTitle: found.title, candidateArtist: found.artist, wantedArtist: song.artist)
         }
         return candidates.max { first, second in
-            rank(first.element, at: first.offset, for: row, song: song, wantedTokens: wantedTokens)
-                < rank(second.element, at: second.offset, for: row, song: song, wantedTokens: wantedTokens)
+            let a = rank(first.element, at: first.offset, for: row, song: song, wantedTokens: wantedTokens)
+            let b = rank(second.element, at: second.offset, for: row, song: song, wantedTokens: wantedTokens)
+            for (x, y) in zip(a, b) where x != y { return x < y }
+            return a.count < b.count
         }?.element
     }
 

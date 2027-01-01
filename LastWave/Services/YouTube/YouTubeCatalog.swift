@@ -85,7 +85,7 @@ struct YouTubeCatalog: MusicCatalog {
         if let topResults {
             let extra = try? await ServiceHTTP.withDeadline(.seconds(2.5)) { await topResults.value }
             topResults.cancel()
-            if let extra, let extra { results.tracks = MusicParser.mergeTopResults(songs: results.tracks, root: extra) }
+            if let extra { results.tracks = MusicParser.mergeTopResults(songs: results.tracks, root: extra) }
         }
         return results
     }
