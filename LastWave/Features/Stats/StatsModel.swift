@@ -41,15 +41,17 @@ final class StatsModel {
                     return filled
                 }
             }
+            let listens = history.listens
+            let isComplete = history.isComplete
             let results = await Task.detached(priority: .userInitiated) {
-                let dataStart = history.isComplete ? since : history.listens.last?.startedAt ?? since
+                let dataStart = isComplete ? since : listens.last?.startedAt ?? since
                 // The other ranges these plays cover come along, so switching to them needs no wait.
                 return StatsRange.allCases
                     .filter { range in
                         let start = range.historyStart(now: now, calendar: calendar)
-                        return start == since || (history.isComplete && start > since)
+                        return start == since || (isComplete && start > since)
                     }
-                    .map { ListeningStats(history.listens, range: $0, calendar: calendar, now: now, since: dataStart) }
+                    .map { ListeningStats(listens, range: $0, calendar: calendar, now: now, since: dataStart) }
             }.value
             guard !Task.isCancelled else { return }
             for stats in results {
