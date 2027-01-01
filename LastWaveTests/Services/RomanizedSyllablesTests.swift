@@ -57,16 +57,16 @@ struct RomanizedSyllablesTests {
         #expect(RomanizedSyllables.forLine(untimed, text: "yu tu").isEmpty)
     }
 
-    @Test func ttmlRomanizationIsKeptAndTimed() throws {
+    @Test func ttmlRomanizationIsKeptAndTimed() {
         let ttml = """
         <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
         <p begin="1.000" end="2.500"><span begin="1.000" end="1.500">与</span><span begin="1.500" end="2.000">图</span><span ttm:role="x-roman">yu tu</span><span ttm:role="x-translation">with picture</span></p>
         </div></body></tt>
         """
-        let lines = try TTMLParser.lines(from: ttml)
+        let lines = TTMLParser.lines(from: ttml)
         #expect(lines.count == 1)
-        #expect(lines.first?.romanized == "yu tu")
-        #expect(lines.first?.romanizedWords.map(\.start) == [1, 1.5])
+        #expect(lines.first?.romanized == Optional("yu tu"))
+        #expect(lines.first?.romanizedWords.map(\.start) == Optional([1.0, 1.5]))
     }
 
     @Test func oldCachedLinesStillDecode() throws {
