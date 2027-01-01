@@ -38,8 +38,10 @@ struct RomanizedSyllablesTests {
         let source = (0..<4).map { word("x", Double($0) * 0.25, Double($0 + 1) * 0.25) }
         let aligned = RomanizedSyllables.align(romanized: "konnichiwa", source: source, lineStart: 0, lineEnd: 1)
         #expect(aligned.count == 4)
-        #expect(aligned.map(\.text).joined() == "konnichiwa")
-        #expect(aligned.dropFirst().allSatisfy(\.joinsPrevious))
+        let joined = aligned.map(\.text).joined()
+        #expect(joined == "konnichiwa")
+        let piecesJoin = aligned.dropFirst().allSatisfy(\.joinsPrevious)
+        #expect(piecesJoin)
     }
 
     @Test func noSourceDistributesByWeight() {
