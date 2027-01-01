@@ -44,7 +44,7 @@ struct PreparedSong {
     }
 
     /// The codec a track's format description names, if it is one we label.
-    static func found(_ subtype: FourCharCode) -> MP4AudioProbe.Found? {
+    nonisolated static func found(_ subtype: FourCharCode) -> MP4AudioProbe.Found? {
         let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: subtype >> $0) }
         return switch String(decoding: bytes, as: Unicode.ASCII.self) {
         case "aac ", "mp4a": .init(codec: .aac, isAtmos: false)
