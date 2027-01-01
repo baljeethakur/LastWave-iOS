@@ -82,12 +82,12 @@ struct SongFinder: Sendable {
             .union(SongMatcher.parse(song.title, artist: song.artist, album: song.album).words)
             .filter { $0.count >= 2 }
         let artistTokens = SongMatcher.tokens(song.artist)
-        let wantedTakes = SongMatcher.takes(song.title, ignoring: artistTokens).subtracting(SongMatcher.softVersions)
+        let wantedTakes = SongMatcher.takes(song.title, ignoring: artistTokens).subtracting(["reprise", "version"])
         let candidates = pool.enumerated().filter { _, track in
             let found = SongIdentity(track)
             if SongMatcher.languageConflict(song.title, "\(found.title) \(found.album)") { return false }
             if song.duration > 0, found.duration > 0, abs(song.duration - found.duration) > 30 { return false }
-            guard SongMatcher.takes(found.title, ignoring: artistTokens).subtracting(SongMatcher.softVersions) == wantedTakes else { return false }
+            guard SongMatcher.takes(found.title, ignoring: artistTokens).subtracting(["reprise", "version"]) == wantedTakes else { return false }
             if !SongMatcher.tokens(found.title).isDisjoint(with: wantedTokens) { return true }
             return wantedTokens.isEmpty
                 && SongMatcher.sharesArtist(candidateTitle: found.title, candidateArtist: found.artist, wantedArtist: song.artist)
