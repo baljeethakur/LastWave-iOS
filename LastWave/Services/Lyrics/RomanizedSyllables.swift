@@ -70,7 +70,7 @@ enum RomanizedSyllables {
                 let nextGroup = groups.first { $0 > group }
                 let spanEnd = nextGroup.map { sourceStarts[$0] } ?? finalEnd
                 let sharing = groups.filter { $0 == group }
-                let place = sharing.firstIndex(of: index) ?? 0
+                let place = groups[..<index].filter { $0 == group }.count
                 let width = max(spanEnd - spanStart, 0)
                 starts.append(spanStart + width * place / max(sharing.count, 1))
                 ends.append(spanStart + width * (place + 1) / max(sharing.count, 1))

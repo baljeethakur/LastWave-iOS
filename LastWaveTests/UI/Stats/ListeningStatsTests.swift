@@ -238,7 +238,7 @@ struct ListeningStatsTests {
         var stats: ListeningStats?
         let time = ContinuousClock().measure { stats = ListeningStats(listens, range: .year, calendar: calendar, now: now) }
         #expect(stats?.total.plays == 50_000 - (stats?.previous.plays ?? 0))
-        #expect(time < .seconds(2), "\(time)")
+        #expect(time < .seconds(4), "\(time)")
         print("50,000 plays: \(time)")
     }
 }

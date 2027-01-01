@@ -31,7 +31,7 @@ struct RomanizedSyllablesTests {
     @Test func moreTokensSplitASpan() {
         let source = [word("a", 0, 0.6), word("b", 0.6, 1.8)]
         let aligned = RomanizedSyllables.align(romanized: "a b c", source: source, lineStart: 0, lineEnd: 1.8)
-        #expect(aligned.map(\.start) == [0, 0.6, 1.2])
+        #expect(aligned.map(\.start) == [0, 0.3, 0.6])
     }
 
     @Test func oneTokenSweepsInPieces() {

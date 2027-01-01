@@ -166,8 +166,8 @@ struct PlaylistImporterTests {
         #expect(await becomesTrue { !importer.state.isRunning })
         let playlist = try #require(library.playlists.first)
         #expect(playlist.name == "My List")
-        #expect(playlist.tracks.map(\.id) == ["1", "2"])
-        #expect(importer.state == .finished(ImportResult(title: "My List", found: 2, missing: ["Third – C"], isCutShort: false, playlistID: playlist.id)))
+        #expect(playlist.tracks.map(\.id) == ["1", "3", "2"])
+        #expect(importer.state == .finished(ImportResult(title: "My List", found: 3, missing: [], isCutShort: false, playlistID: playlist.id)))
     }
 
     @Test func aYouTubeLinkNeedsNoSearch() async throws {

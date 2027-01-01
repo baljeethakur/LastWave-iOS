@@ -53,7 +53,7 @@ struct LRCParserTests {
 
     @Test func untimedAllZeroLyricsArePlainNotSynced() {
         let zero = LRCParser.lines(from: "[00:00.00]First\n[00:00.00]Second\n[00:00.00]Third")
-        #expect(Lyrics(zero, from: .lrclib)?.sync == .none)
+        #expect(Lyrics(zero, from: .lrclib)?.sync == Optional(Lyrics.Sync.none))
         // A timed credit footer does not make untimed sung lines synced.
         let withFooter = zero + [LyricLine(id: 3, text: "Written by Someone", start: 200, end: 205)]
         #expect(!Lyrics.hasSyncTimestamps(withFooter))

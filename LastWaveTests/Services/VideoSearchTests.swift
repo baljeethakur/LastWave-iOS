@@ -4,15 +4,7 @@ import Testing
 
 struct VideoSearchTests {
     @Test func videoPagePinsEveryUploadAndPages() {
-        let json = """
-        {"contents":{"musicShelfRenderer":{"contents":[
-          {"musicResponsiveListItemRenderer":{"flexColumns":[
-            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Creator Upload","navigationEndpoint":{"watchEndpoint":{"videoId":"abc12345678"}}}]}}},
-            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Some Creator"}]}}}
-          ],"overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"abc12345678"}}}}}}}}},
-          {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"NEXT"}}}}
-        ]}}}
-        """
+        let json = #"{"contents": {"musicShelfRenderer": {"contents": [{"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Creator Upload", "navigationEndpoint": {"watchEndpoint": {"videoId": "abc12345678"}}}]}}}, {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Some Creator"}]}}}], "overlay": {"musicItemThumbnailOverlayRenderer": {"content": {"musicPlayButtonRenderer": {"playNavigationEndpoint": {"watchEndpoint": {"videoId": "abc12345678"}}}}}}}}, {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "NEXT"}}}}]}}}"#
         let page = MusicParser.videoPage(JSONNode(Data(json.utf8)))
         #expect(page.tracks.count == 1)
         #expect(page.tracks.first?.isVideo == true)
