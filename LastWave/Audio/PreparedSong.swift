@@ -7,6 +7,8 @@ struct PreparedSong {
     private(set) var stream: AudioStream
     /// True when it was resolved past every cache, so another try would change nothing.
     let isFresh: Bool
+    /// When its stream address was resolved; old addresses are rechecked before use.
+    let resolvedAt = Date.now
     let item: AVPlayerItem
     let equalizer: EqualizerControl
     /// The asset only keeps a weak reference to its loader.

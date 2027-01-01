@@ -41,6 +41,25 @@ struct PlayQueue: Codable, Equatable, Sendable {
         return repeatMode == .off ? nil : 0
     }
 
+    /// The next `limit` entries playback will visit, nearest first, wrapping
+    /// only under repeat-all. Repeating one song visits nothing else.
+    func upcomingIndices(limit: Int) -> [Int] {
+        guard let index, limit > 0, !entries.isEmpty else { return [] }
+        if repeatMode == .one { return [index] }
+        var result: [Int] = []
+        var cursor = index
+        while result.count < limit {
+            cursor += 1
+            if cursor >= entries.count {
+                guard repeatMode == .all else { break }
+                cursor = 0
+            }
+            if cursor == index { break }
+            result.append(cursor)
+        }
+        return result
+    }
+
     var preceding: Int? {
         guard let index else { return nil }
         if index > 0 { return index - 1 }

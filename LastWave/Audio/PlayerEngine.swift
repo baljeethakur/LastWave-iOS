@@ -64,6 +64,16 @@ final class PlayerEngine: PlayerControlling {
     @ObservationIgnored private var suspect: QueueEntry.ID?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var preload: (id: QueueEntry.ID, task: Task<Void, Never>)?
+    /// Next entry already given its one near-end recheck for this current song.
+    @ObservationIgnored private var nearEndAttempted: QueueEntry.ID?
+    /// Songs 2-5 ahead, resolved one at a time so skipping lands ready.
+    /// The nearest song lives in `upcoming`, inside the player's own queue.
+    @ObservationIgnored private var prefetched: [QueueEntry.ID: PreparedSong] = [:]
+    @ObservationIgnored private var prefetchFill: Task<Void, Never>?
+    /// Window the running fill is for; a different window cancels it.
+    @ObservationIgnored private var prefetchWindow: [QueueEntry.ID] = []
+    /// Entries whose prefetch failed; not retried until the window moves.
+    @ObservationIgnored private var prefetchFailed: Set<QueueEntry.ID> = []
     @ObservationIgnored private var radio: Task<Void, Never>?
     /// Last song radio had nothing new for.
     @ObservationIgnored private var exhaustedSeed: Track.ID?
@@ -319,6 +329,12 @@ final class PlayerEngine: PlayerControlling {
         duration = entry.track.duration ?? 0
         state = .loading
         publish()
+        // Skipping into the prefetched window lands ready, no resolve wait.
+        if !fresh, !fromBackup, let cached = prefetched.removeValue(forKey: entry.id),
+           cached.item.status != .failed, !isExpired(cached) {
+            install(cached)
+            return
+        }
         loadTask = Task {
             do {
                 let song = try await prepare(entry, fresh: fresh, fromBackup: fromBackup)
@@ -338,6 +354,9 @@ final class PlayerEngine: PlayerControlling {
         loadTask?.cancel()
         preload?.task.cancel()
         preload = nil
+        prefetchFill?.cancel()
+        prefetchFill = nil
+        prefetchWindow = []
         continuesWithRadio = false
         finishMix()
         song = nil
@@ -368,6 +387,7 @@ final class PlayerEngine: PlayerControlling {
     }
 
     private func install(_ prepared: PreparedSong) {
+        nearEndAttempted = nil
         song = prepared
         applySound()
         if position > 0.5 {
@@ -385,6 +405,7 @@ final class PlayerEngine: PlayerControlling {
 
     /// Makes the preloaded song the current one; the player itself is already on it or about to be.
     private func take(_ prepared: PreparedSong) {
+        nearEndAttempted = nil
         song = prepared
         upcoming = nil
         forgetPlan()
@@ -403,7 +424,9 @@ final class PlayerEngine: PlayerControlling {
     }
 
     /// Keeps the player's second item equal to the song that will follow.
-    private func prepareNext() {
+    /// One preload at a time; a queue change cancels it, and identical asks
+    /// share the addon caches, so this never hammers a resolver.
+    private func prepareNext(fresh: Bool = false) {
         extendWithRadio()
         defer { publish() }
         guard song != nil else { return }
@@ -418,9 +441,22 @@ final class PlayerEngine: PlayerControlling {
             preload.task.cancel()
             self.preload = nil
         }
-        guard let target, upcoming == nil, preload == nil, suspect != target.id else { return }
+        prunePrefetchWindow()
+        // A song already resolved for the window becomes the upcoming one.
+        if upcoming == nil, let target, let cached = prefetched.removeValue(forKey: target.id),
+           cached.item.status != .failed, !isExpired(cached) {
+            upcoming = cached
+            applySound()
+            cached.item.preferredForwardBufferDuration = 60
+            if mixes(into: target) { load(deckWith: cached) } else { player.insert(cached.item, after: nil) }
+        }
+        if upcoming != nil {
+            fillPrefetchWindow()
+            return
+        }
+        guard let target, preload == nil, suspect != target.id else { return }
         preload = (target.id, Task {
-            let prepared = try? await prepare(target, fresh: false)
+            let prepared = try? await prepare(target, fresh: fresh)
             guard !Task.isCancelled else { return }
             preload = nil
             guard let prepared, song != nil else {
@@ -429,8 +465,96 @@ final class PlayerEngine: PlayerControlling {
             }
             upcoming = prepared
             applySound()
+            // Buffer well ahead so the join is not a buffering wait either.
+            prepared.item.preferredForwardBufferDuration = 60
             if mixes(into: target) { load(deckWith: prepared) } else { player.insert(prepared.item, after: nil) }
+            fillPrefetchWindow()
         })
+    }
+
+    /// How many songs ahead stay resolved: the upcoming one plus four cached.
+    static let prefetchDepth = 5
+
+    private func isExpired(_ prepared: PreparedSong) -> Bool {
+        prepared.stream.expiresAt.map { $0.timeIntervalSinceNow <= 30 } ?? false
+    }
+
+    private var windowEntries: [QueueEntry] {
+        guard sleepTimer != .endOfTrack else { return [] }
+        return list.upcomingIndices(limit: Self.prefetchDepth).map { list.entries[$0] }
+    }
+
+    /// Drops cached songs that fell out of the window or expired, and stops
+    /// a fill that was working on a window the queue no longer has.
+    private func prunePrefetchWindow() {
+        let window = windowEntries.map(\.id)
+        if window != prefetchWindow {
+            prefetchFill?.cancel()
+            prefetchFill = nil
+            prefetchWindow = window
+            prefetchFailed.formIntersection(window)
+        }
+        prefetched = prefetched.filter { window.contains($0.key) && $0.value.item.status != .failed && !isExpired($0.value) }
+    }
+
+    /// Resolves songs 2-5 ahead strictly one at a time, nearest first.
+    /// Concurrent resolves flag addon gateways, so this never overlaps the
+    /// upcoming preload or itself; a queue change cancels it via pruning.
+    private func fillPrefetchWindow() {
+        prunePrefetchWindow()
+        guard prefetchFill == nil, preload == nil, song != nil else { return }
+        let window = windowEntries
+        let missing = window.dropFirst().filter {
+            prefetched[$0.id] == nil && !prefetchFailed.contains($0.id) && suspect != $0.id
+        }
+        guard !missing.isEmpty else { return }
+        let ids = window.map(\.id)
+        prefetchFill = Task {
+            for entry in missing {
+                guard !Task.isCancelled, prefetchWindow == ids else { break }
+                let prepared = try? await prepare(entry, fresh: false)
+                guard !Task.isCancelled, prefetchWindow == ids else { break }
+                if let prepared {
+                    prepared.item.preferredForwardBufferDuration = 60
+                    prefetched[entry.id] = prepared
+                } else {
+                    prefetchFailed.insert(entry.id)
+                }
+            }
+            if prefetchWindow == ids { prefetchFill = nil }
+        }
+    }
+
+    /// Near the end, give the next song one more check: retry a failed early
+    /// preload, or refresh a stream address resolved long ago, while a slow
+    /// addon still has time to answer before the join.
+    private func prefetchIfDue() {
+        guard song != nil, duration > 0, sleepTimer != .endOfTrack,
+              let target = list.nextIndex.map({ list.entries[$0] }) else { return }
+        let action = NextPrefetch.action(
+            remaining: duration - position,
+            hasUpcoming: upcoming?.entryID == target.id,
+            isPreloading: preload != nil,
+            upcomingAge: upcoming.map { Date.now.timeIntervalSince($0.resolvedAt) },
+            expiresIn: upcoming?.stream.expiresAt.map { $0.timeIntervalSinceNow },
+            alreadyAttempted: nearEndAttempted == target.id
+        )
+        switch action {
+        case .none:
+            return
+        case .retry:
+            nearEndAttempted = target.id
+            if suspect == target.id { suspect = nil }
+            prepareNext()
+        case .refresh:
+            nearEndAttempted = target.id
+            if let upcoming {
+                if deck == nil { player.remove(upcoming.item) }
+                clearDeck()
+                self.upcoming = nil
+            }
+            prepareNext(fresh: true)
+        }
     }
 
     // MARK: Mixing
@@ -779,7 +903,7 @@ final class PlayerEngine: PlayerControlling {
         guard state == .playing, song != nil, let track = list.current?.track else { return }
         let before = position
         if pendingSeek == nil, let time = currentTime { position = time }
-        defer { mixIfDue() }
+        defer { prefetchIfDue(); mixIfDue() }
         failures = 0
         progress.advance(
             track, from: before, to: position, elapsed: (now - lastTick) / .seconds(1), duration: duration,
